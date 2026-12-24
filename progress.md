@@ -1,5 +1,12 @@
 # Progress Log
 
+## 2026-12-24 — 高分辨率通知图标与 HICON 进程级缓存
+
+- **Android AAR 图标提取**：`PairingManager.extractAppIcon` 不再缩放到 64×64；通过 `Resources.getDrawableForDensity(..., DENSITY_XXXHIGH, theme)` 加载包内最高密度图标（失败回退 `getApplicationIcon`），输出 256×256 PNG。`AdaptiveIconDrawable` 按 108dp 画布→中央 72dp 可见区域 1.5 倍居中裁切渲染；超过 BLE 协议 255 分片 × 200 字节上限时依次降级 192/128。不修改宿主 App 图标资源。
+- **Windows HICON 创建**：PNG 路径由 GDI+ 缩放改为 `CreateIconFromResourceEx` 直接解析 PNG 生成 256×256 HICON，移除 `Win32_Graphics_GdiPlus` 依赖；ICO 回退仍用 `LoadImageW`。
+- **Windows HICON 生命周期**：新增进程级 HICON 缓存（路径 + 文件大小 + 修改时间），生成后常驻内存，同一来源通知复用；移除每条通知独立的 60 秒延时销毁任务，通知风暴下不再按通知数量累积句柄；系统兜底共享图标不缓存、不销毁。
+- **验证结果**：桌面 Windows（含 tests 编译）与 Linux `cargo check --locked` 通过；Android `:sdk:bundleReleaseAar :demo:assembleRelease` 成功；Windows `npm run tauri build` 成功并重新打包 `ble-notification-sync.zip`（仅 exe）；Demo Release APK 已安装到设备（`xuanyuan 25019PNF3C`）。真机配对图标传输与 Windows 风暴通知效果待验证。
+
 ## 2026-12-24 — Windows 托盘通知自定义图标与 0.1.1 发布流程
 
 - **Windows 开发版通知**：`send_inner` 调整为 安装版 WinRT Toast → 托盘气球通知 → PowerShell 兜底。新增 `Shell_NotifyIconW(NIM_MODIFY, NIF_INFO)` 路径，通过 `EnumWindows` + `Shell_NotifyIconGetRect` 动态探测既有托盘图标 `(HWND, uID)`。

@@ -60,7 +60,8 @@
 | GATT 写入生命周期与配对串行化 | 移除 `BleClient.onCharacteristicWrite` 中的硬编码 `disconnect()`；在 `PairingManager` 中后台串行化发送 `REGISTER` 帧、分片 `ICON_DATA` 帧及 `ICON_END` 帧，并在 300ms 优雅延时后主动调用 `disconnectAndClose(gatt)` 闭环；`BleForegroundService` 单帧通知写入后延时 500ms 断开 GATT 并于 1000ms 后 `stopSelf()`。 |
 | App 真实名称动态解析 | `BleNotificationSDK.startPairingDirectly` 默认通过 `context.packageManager.getApplicationLabel` 动态提取宿主 App 真实显示名称传入配对流程，防止写死硬编码名称。 |
 | 前台服务通知临时化与常驻清理 | 针对单次 BLE 推送瞬间任务，移除 `setOngoing(true)` 允许用户划掉；Service 退出时显式调用 `ServiceCompat.stopForeground(STOP_FOREGROUND_REMOVE)` 并取消通知 ID，并在 `onDestroy()` 中双重兜底；`onStartCommand` 返回 `START_NOT_STICKY`；扫描超时优化为 5 秒且在 `onScanFailed` 时即时结束，彻底解决桌面端未开启时通知常驻通知栏的问题。 |
-| Windows 开发版托盘通知与自定义大图标 | Tauri 未公开托盘 HWND/uID 与气球通知回调，通过 `EnumWindows` + `Shell_NotifyIconGetRect` 动态探测 `(HWND, uID)`，以 `Shell_NotifyIconW(NIM_MODIFY, NIF_INFO)` 复用已有托盘图标；`NIIF_USER/NIIF_LARGE_ICON` + `hBalloonIcon` 显示自定义图标（PNG 经 GDI+ 生成 256×256 HICON，回退 exe 同目录 `icon.ico`/系统信息图标）；自有 HICON 发送成功后延时 60 秒销毁，失败立即销毁，避免通知提前消失与句柄长期泄漏。 |
+| Windows 开发版托盘通知与自定义大图标 | Tauri 未公开托盘 HWND/uID 与气球通知回调，通过 `EnumWindows` + `Shell_NotifyIconGetRect` 动态探测 `(HWND, uID)`，以 `Shell_NotifyIconW(NIM_MODIFY, NIF_INFO)` 复用已有托盘图标；`NIIF_USER/NIIF_LARGE_ICON` + `hBalloonIcon` 显示自定义图标（PNG 经 `CreateIconFromResourceEx` 直接解析为 256×256 HICON，回退 exe 同目录 `icon.ico`/系统共享信息图标）；HICON 按路径+大小+修改时间做进程级缓存常驻、同来源复用，避免通知风暴下句柄累积与提前销毁。 |
+| Android 集成 App 图标提取与 Adaptive 裁切 | `Resources.getDrawableForDensity(..., DENSITY_XXXHIGH, theme)` 取包内最高密度图标，`AdaptiveIconDrawable` 按 108dp→中央 72dp 可见区域 1.5 倍居中裁切渲染为 256×256 PNG；超过协议 255×200B 上限时降级 192/128；不修改宿主 App 图标资源。 |
 
 ## Resources
 - 设计文档: `docs/superpowers/specs/2026-07-10-ble-notification-sync-design.md`

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: '上传到的 Release Tag（如 v0.1.0）'
+        description: '上传到的 Release Tag（如 v0.1.1）'
         type: string
         required: true
       build_windows:
@@ -41,10 +41,13 @@ jobs:
       matrix:
         include:
           - platform: "windows-latest"
+            asset_platform: "windows"
             enable: ${{ github.event_name == 'push' || inputs.build_windows }}
           - platform: "ubuntu-22.04"
+            asset_platform: "linux"
             enable: ${{ github.event_name == 'push' || inputs.build_linux }}
           - platform: "macos-latest"
+            asset_platform: "macos"
             enable: ${{ github.event_name == 'push' || inputs.build_macos }}
 
     runs-on: ${{ matrix.platform }}
@@ -91,6 +94,48 @@ jobs:
           projectPath: "desktop"
           includeRelease: true
           includeDebug: false
+          assetNamePattern: "ble-notification-sync_[version]_${{ matrix.asset_platform }}_[arch][setup][ext]"
+
+      - name: Package Windows portable zip
+        if: matrix.enable && matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $version = (Get-Content "desktop/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $staging = Join-Path $env:RUNNER_TEMP "ble-notification-sync-windows"
+          if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item "desktop/src-tauri/target/release/ble-notification-sync.exe" (Join-Path $staging "ble-notification-sync.exe")
+          $zip = "desktop/ble-notification-sync_${version}_windows_x64.zip"
+          Compress-Archive -Path (Join-Path $staging "*") -DestinationPath $zip -Force
+          for ($i = 0; $i -lt 20; $i++) {
+            gh release view $env:TAG_NAME *> $null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 10
+          }
+          gh release upload $env:TAG_NAME "$zip" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Package Linux portable tarball
+        if: matrix.enable && matrix.platform == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -e "console.log(JSON.parse(require('fs').readFileSync('desktop/src-tauri/tauri.conf.json','utf8')).version)")
+          staging=$(mktemp -d)
+          cp desktop/src-tauri/target/release/ble-notification-sync "$staging/ble-notification-sync"
+          chmod +x "$staging/ble-notification-sync"
+          tarball="desktop/ble-notification-sync_${version}_linux_x64.tar.gz"
+          tar -czf "$tarball" -C "$staging" ble-notification-sync
+          for i in $(seq 1 20); do
+            if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 10
+          done
+          gh release upload "$TAG_NAME" "$tarball" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish-android:
     if: github.event_name == 'push' || inputs.build_android

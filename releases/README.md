@@ -21,11 +21,13 @@ releases/
 
 ## 使用说明
 
-### 1. 桌面端 (Windows / Linux)
+### 1. 桌面端 (Windows / Linux / macOS)
 请直接在项目 GitHub 主页右侧的 **Releases** 模块中下载对应平台的正式包：
-- **Windows 安装版**：`BLE_Notification_Sync_<version>_x64_setup.exe` / `BLE_Notification_Sync_<version>_x64.msi`
-- **Windows 免安装版**：`ble-notification-sync.zip` (解压后双击运行)
-- **Linux 预编译版**：`ble-notification-sync.tar.gz` (解压后运行 `chmod +x ble-notification-sync` 赋予权限并启动)
+- **Windows 安装版**：`ble-notification-sync_<version>_windows_x64-setup.exe` / `ble-notification-sync_<version>_windows_x64.msi`
+- **Windows 免安装版**：`ble-notification-sync_<version>_windows_x64.zip` (解压后双击运行)
+- **Linux 安装包**：`ble-notification-sync_<version>_linux_x64.AppImage` / `ble-notification-sync_<version>_linux_x64.deb` / `ble-notification-sync_<version>_linux_x64.rpm`
+- **Linux 免安装版**：`ble-notification-sync_<version>_linux_x64.tar.gz` (解压后运行 `chmod +x ble-notification-sync` 赋予权限并启动)
+- **macOS 安装包**：`ble-notification-sync_<version>_macos_aarch64.dmg` / `ble-notification-sync_<version>_macos_aarch64.app.tar.gz`
 
 ### 2. Android 端
 - **SDK 库文件**：`ble-notification-sdk.aar` 依然保存在当前 Git 物理目录下（`releases/android/`），第三方 Android 项目可在 `build.gradle.kts` 中通过 `implementation(files("libs/ble-notification-sdk.aar"))` 本地引入。

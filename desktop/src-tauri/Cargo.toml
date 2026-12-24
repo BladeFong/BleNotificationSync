@@ -1,6 +1,6 @@
 [package]
 name = "ble-notification-sync"
-version = "0.1.0"
+version = "0.1.1"
 description = "BLE Notification Sync - Sync phone notifications to PC via Bluetooth"
 authors = ["you"]
 edition = "2021"

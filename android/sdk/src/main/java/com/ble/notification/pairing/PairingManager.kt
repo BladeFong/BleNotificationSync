@@ -1,7 +1,13 @@
 package com.ble.notification.pairing
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
+import android.util.DisplayMetrics
 import com.ble.notification.ble.BleClient
+import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 import com.ble.notification.ble.ConnectionCallback
 import com.ble.notification.protocol.FrameEncoder
@@ -32,6 +38,12 @@ data class PairedDevice(
 )
 
 class PairingManager(private val context: Context) {
+
+    companion object {
+        private const val ICON_TRANSFER_CHUNK_SIZE = 200
+        private const val MAX_ICON_CHUNKS = 255
+        private const val MAX_ICON_BYTES = MAX_ICON_CHUNKS * ICON_TRANSFER_CHUNK_SIZE
+    }
 
     var currentState: PairingState = PairingState.IDLE
         private set
@@ -357,7 +369,7 @@ class PairingManager(private val context: Context) {
             return
         }
 
-        val chunkSize = 200
+        val chunkSize = ICON_TRANSFER_CHUNK_SIZE
         val totalSeq = (iconBytes.size + chunkSize - 1) / chunkSize
         android.util.Log.d("Pairing", "sendAppIcon: iconBytes size=${iconBytes.size}, totalSeq=$totalSeq")
 
@@ -399,24 +411,66 @@ class PairingManager(private val context: Context) {
         return try {
             val pm = context.packageManager
             val appInfo = pm.getApplicationInfo(packageName, 0)
-            val drawable = pm.getApplicationIcon(appInfo)
-            val w = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth else 108
-            val h = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight else 108
+            val iconRes = appInfo.icon
+            val drawable: Drawable = if (iconRes != 0) {
+                val resources = pm.getResourcesForApplication(appInfo)
+                val loaded = try {
+                    // 按最高密度（xxxhdpi）加载包内图标；AdaptiveIconDrawable 由系统矢量图层按目标尺寸渲染
+                    resources.getDrawableForDensity(iconRes, DisplayMetrics.DENSITY_XXXHIGH, context.theme)
+                } catch (e: Throwable) {
+                    null
+                }
+                loaded ?: pm.getApplicationIcon(appInfo)
+            } else {
+                pm.getApplicationIcon(appInfo)
+            }
 
-            val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(bitmap)
-            drawable.setBounds(0, 0, canvas.width, canvas.height)
-            drawable.draw(canvas)
-
-            val scaledBmp = android.graphics.Bitmap.createScaledBitmap(bitmap, 64, 64, true)
-            val stream = java.io.ByteArrayOutputStream()
-            scaledBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 80, stream)
-            val bytes = stream.toByteArray()
-            android.util.Log.d("Pairing", "extractAppIcon: SUCCESS, bytes=${bytes.size}")
-            bytes
+            // 协议总帧数受 seq/total_seq（u8）限制，最多 255 片
+            for (size in intArrayOf(256, 192, 128)) {
+                val bytes = renderIconToPng(drawable, size)
+                if (bytes.size <= MAX_ICON_BYTES) {
+                    if (size != 256) {
+                        android.util.Log.w(
+                            "Pairing",
+                            "extractAppIcon: 256px PNG too large, fallback to ${size}px (bytes=${bytes.size})"
+                        )
+                    }
+                    android.util.Log.d("Pairing", "extractAppIcon: SUCCESS, size=${size}x${size}, bytes=${bytes.size}")
+                    return bytes
+                }
+                android.util.Log.w(
+                    "Pairing",
+                    "extractAppIcon: ${size}px PNG exceeds protocol limit (bytes=${bytes.size}, max=$MAX_ICON_BYTES)"
+                )
+            }
+            android.util.Log.e("Pairing", "extractAppIcon: FAILED, icon exceeds protocol size limit")
+            null
         } catch (e: Throwable) {
             android.util.Log.e("Pairing", "extractAppIcon: FAILED for package=$packageName", e)
             null
+        }
+    }
+
+    private fun renderIconToPng(drawable: Drawable, size: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            val bounds = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                drawable is android.graphics.drawable.AdaptiveIconDrawable
+            ) {
+                // Adaptive Icon 画布为 108dp，桌面仅显示中央 72dp 可见区域；放大 1.5 倍后居中裁切
+                val inset = size / 4
+                Rect(-inset, -inset, size + inset, size + inset)
+            } else {
+                Rect(0, 0, size, size)
+            }
+            drawable.setBounds(bounds)
+            drawable.draw(canvas)
+            val stream = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            return stream.toByteArray()
+        } finally {
+            bitmap.recycle()
         }
     }
 }

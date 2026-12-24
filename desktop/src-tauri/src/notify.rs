@@ -148,12 +148,64 @@ fn send_notify_winrt(
 #[cfg(target_os = "windows")]
 const MAX_TRAY_UID: u32 = 64;
 
-/// 托盘气球通知选中的图标句柄
+/// HICON 缓存键：图标路径 + 文件元数据，同路径图标被重新配对覆盖时生成新句柄
 #[cfg(target_os = "windows")]
-struct BalloonIcon {
-    hicon: windows::Win32::UI::WindowsAndMessaging::HICON,
-    /// 是否为自有句柄（需要 DestroyIcon）；系统共享图标为 false
-    owned: bool,
+#[derive(Hash, PartialEq, Eq)]
+struct IconCacheKey {
+    path: std::path::PathBuf,
+    len: u64,
+    modified_millis: u128,
+}
+
+/// 缓存的 HICON 原始句柄值：生成后随进程常驻，进程退出由系统回收
+#[cfg(target_os = "windows")]
+struct CachedHicon(isize);
+
+/// 进程级 HICON 缓存：同一来源的通知复用同一句柄，避免通知风暴下重复创建与累积
+#[cfg(target_os = "windows")]
+fn icon_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<IconCacheKey, CachedHicon>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<IconCacheKey, CachedHicon>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+#[cfg(target_os = "windows")]
+fn build_icon_cache_key(path: &std::path::Path) -> IconCacheKey {
+    let metadata = std::fs::metadata(path).ok();
+    let len = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+    let modified_millis = metadata
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    IconCacheKey {
+        path: path.to_path_buf(),
+        len,
+        modified_millis,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn load_cached_hicon(
+    path: &std::path::Path,
+    loader: impl FnOnce(
+        &std::path::Path,
+    ) -> Result<windows::Win32::UI::WindowsAndMessaging::HICON, String>,
+) -> Result<windows::Win32::UI::WindowsAndMessaging::HICON, String> {
+    use windows::Win32::UI::WindowsAndMessaging::HICON;
+
+    let key = build_icon_cache_key(path);
+    let mut cache = icon_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(cached) = cache.get(&key) {
+        // SAFETY: 缓存中的句柄为进程生命周期内保持有效的自有 HICON。
+        return Ok(HICON(cached.0 as *mut core::ffi::c_void));
+    }
+    let hicon = loader(path)?;
+    cache.insert(key, CachedHicon(hicon.0 as isize));
+    Ok(hicon)
 }
 
 /// 收集当前进程的所有顶层窗口（含托盘图标注册的隐藏消息窗口）
@@ -215,171 +267,22 @@ fn find_tray_icon() -> Result<(windows::Win32::Foundation::HWND, u32), String> {
     Err("未找到当前进程注册的托盘图标".to_string())
 }
 
-/// GDI+ 位图 RAII 守卫
-#[cfg(target_os = "windows")]
-struct GdiplusBitmapGuard(*mut windows::Win32::Graphics::GdiPlus::GpBitmap);
-
-#[cfg(target_os = "windows")]
-impl Drop for GdiplusBitmapGuard {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: 指针非空，且由 GDI+ 创建函数返回并由本守卫独占。
-            unsafe {
-                let _ = windows::Win32::Graphics::GdiPlus::GdipDisposeImage(
-                    self.0 as *mut windows::Win32::Graphics::GdiPlus::GpImage,
-                );
-            }
-        }
-    }
-}
-
-/// GDI+ 绘图上下文 RAII 守卫
-#[cfg(target_os = "windows")]
-struct GdiplusGraphicsGuard(*mut windows::Win32::Graphics::GdiPlus::GpGraphics);
-
-#[cfg(target_os = "windows")]
-impl Drop for GdiplusGraphicsGuard {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: 指针非空，且由 GdipGetImageGraphicsContext 创建并由本守卫独占。
-            unsafe {
-                let _ = windows::Win32::Graphics::GdiPlus::GdipDeleteGraphics(self.0);
-            }
-        }
-    }
-}
-
-/// 用 GDI+ 加载 PNG，高质量缩放到 256×256 后生成 HICON（自有句柄）
+/// 用 CreateIconFromResourceEx 直接解析 PNG 并生成 256×256 HICON（自有句柄）
 #[cfg(target_os = "windows")]
 fn load_png_as_hicon(
     path: &std::path::Path,
 ) -> Result<windows::Win32::UI::WindowsAndMessaging::HICON, String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::Graphics::GdiPlus::{
-        CompositingQualityHighQuality, GdipCreateBitmapFromFile, GdipCreateBitmapFromScan0,
-        GdipCreateHICONFromBitmap, GdipDrawImageRectI, GdipGetImageGraphicsContext,
-        GdipSetCompositingQuality, GdipSetInterpolationMode, GdipSetPixelOffsetMode,
-        GdipSetSmoothingMode, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput,
-        GdiplusStartupOutput, GpBitmap, GpGraphics, GpImage, InterpolationModeHighQualityBicubic,
-        Ok as GdiplusOk, PixelOffsetModeHighQuality, SmoothingModeHighQuality,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::HICON;
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, LR_DEFAULTCOLOR};
 
-    const ICON_SIZE: i32 = 256;
-    // PixelFormat32bppARGB：10 | (32 << 8) | PixelFormatAlpha | PixelFormatGDI | PixelFormatCanonical
-    const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
-
-    let input = GdiplusStartupInput {
-        GdiplusVersion: 1,
-        ..Default::default()
-    };
-    let mut output = GdiplusStartupOutput::default();
-    let mut token = 0usize;
-    // SAFETY: token/input/output 均为栈上有效且对齐的对象且在调用期间存活，input/output 已初始化。
-    let status = unsafe { GdiplusStartup(&mut token, &input, &mut output) };
-    if status != GdiplusOk {
-        return Err(format!("GdiplusStartup 失败: Status({})", status.0));
+    let data = std::fs::read(path).map_err(|e| format!("读取 PNG 失败: {}", e))?;
+    if data.is_empty() {
+        return Err("PNG 文件为空".to_string());
     }
-
-    let result = (|| -> Result<HICON, String> {
-        let wide: Vec<u16> = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-
-        let mut src_bitmap: *mut GpBitmap = std::ptr::null_mut();
-        // SAFETY: wide 为 NUL 结尾的 UTF-16 路径且在调用期间存活；src_bitmap 为栈上有效输出指针。
-        let status = unsafe { GdipCreateBitmapFromFile(PCWSTR(wide.as_ptr()), &mut src_bitmap) };
-        if status != GdiplusOk || src_bitmap.is_null() {
-            return Err(format!(
-                "GdipCreateBitmapFromFile 失败: Status({})",
-                status.0
-            ));
-        }
-        let src_bitmap = GdiplusBitmapGuard(src_bitmap);
-
-        let mut dst_bitmap: *mut GpBitmap = std::ptr::null_mut();
-        // SAFETY: 参数为合法尺寸与像素格式，scan0 为 None 表示由 GDI+ 分配内存；dst_bitmap 为有效输出指针。
-        let status = unsafe {
-            GdipCreateBitmapFromScan0(
-                ICON_SIZE,
-                ICON_SIZE,
-                0,
-                PIXEL_FORMAT_32BPP_ARGB,
-                None,
-                &mut dst_bitmap,
-            )
-        };
-        if status != GdiplusOk || dst_bitmap.is_null() {
-            return Err(format!(
-                "GdipCreateBitmapFromScan0 失败: Status({})",
-                status.0
-            ));
-        }
-        let dst_bitmap = GdiplusBitmapGuard(dst_bitmap);
-
-        let mut graphics: *mut GpGraphics = std::ptr::null_mut();
-        // SAFETY: dst_bitmap 由 GdipCreateBitmapFromScan0 创建且守卫存活；graphics 为有效输出指针。
-        let status =
-            unsafe { GdipGetImageGraphicsContext(dst_bitmap.0 as *mut GpImage, &mut graphics) };
-        if status != GdiplusOk || graphics.is_null() {
-            return Err(format!(
-                "GdipGetImageGraphicsContext 失败: Status({})",
-                status.0
-            ));
-        }
-        let graphics = GdiplusGraphicsGuard(graphics);
-
-        // SAFETY: graphics 由 GdipGetImageGraphicsContext 创建且守卫存活，枚举值为有效常量。
-        let status =
-            unsafe { GdipSetInterpolationMode(graphics.0, InterpolationModeHighQualityBicubic) };
-        if status != GdiplusOk {
-            return Err(format!(
-                "GdipSetInterpolationMode 失败: Status({})",
-                status.0
-            ));
-        }
-        // SAFETY: graphics 有效且守卫存活，枚举值为有效常量。
-        let _ = unsafe { GdipSetPixelOffsetMode(graphics.0, PixelOffsetModeHighQuality) };
-        // SAFETY: graphics 有效且守卫存活，枚举值为有效常量。
-        let _ = unsafe { GdipSetCompositingQuality(graphics.0, CompositingQualityHighQuality) };
-        // SAFETY: graphics 有效且守卫存活，枚举值为有效常量。
-        let _ = unsafe { GdipSetSmoothingMode(graphics.0, SmoothingModeHighQuality) };
-
-        // SAFETY: graphics 与 src_bitmap 均由 GDI+ 创建且各自守卫存活，目标尺寸为合法正数。
-        let status = unsafe {
-            GdipDrawImageRectI(
-                graphics.0,
-                src_bitmap.0 as *mut GpImage,
-                0,
-                0,
-                ICON_SIZE,
-                ICON_SIZE,
-            )
-        };
-        if status != GdiplusOk {
-            return Err(format!("GdipDrawImageRectI 失败: Status({})", status.0));
-        }
-        // 生成 HICON 前先释放 Graphics
-        drop(graphics);
-
-        let mut hicon = HICON::default();
-        // SAFETY: dst_bitmap 由 GDI+ 创建且守卫存活；hicon 为栈上有效输出指针。
-        let status = unsafe { GdipCreateHICONFromBitmap(dst_bitmap.0, &mut hicon) };
-        if status != GdiplusOk || hicon.is_invalid() {
-            return Err(format!(
-                "GdipCreateHICONFromBitmap 失败: Status({})",
-                status.0
-            ));
-        }
-        Ok(hicon)
-    })();
-
-    // SAFETY: token 由本次成功的 GdiplusStartup 返回，且所有 GDI+ 对象已在闭包返回前释放。
-    unsafe { GdiplusShutdown(token) };
-    result
+    // SAFETY: data 在调用期间存活且切片长度与实际数据一致；返回的 HICON 为自有句柄。
+    let hicon =
+        unsafe { CreateIconFromResourceEx(&data, true, 0x0003_0000, 256, 256, LR_DEFAULTCOLOR) }
+            .map_err(|e| format!("CreateIconFromResourceEx 解析 PNG 失败: {}", e))?;
+    Ok(hicon)
 }
 
 /// 从程序目录 icon.ico 加载 256×256 HICON（自有句柄）
@@ -413,19 +316,22 @@ fn load_ico_hicon(
 
 /// 按优先级选择气球通知图标：package 缓存 PNG → 程序目录 icon.ico → 系统信息图标
 #[cfg(target_os = "windows")]
-fn select_balloon_icon(app_handle: &AppHandle, package: Option<&str>) -> Result<BalloonIcon, String> {
+fn select_balloon_icon(
+    app_handle: &AppHandle,
+    package: Option<&str>,
+) -> Result<windows::Win32::UI::WindowsAndMessaging::HICON, String> {
     use windows::Win32::UI::WindowsAndMessaging::{LoadIconW, IDI_INFORMATION};
 
     // 1. package 对应的缓存 PNG
     match package {
         Some(pkg) => match crate::config::get_app_icon_path(pkg) {
-            Some(path) => match load_png_as_hicon(&path) {
+            Some(path) => match load_cached_hicon(&path, load_png_as_hicon) {
                 Ok(hicon) => {
                     let _ = app_handle.emit(
                         "log-message",
                         format!("[通知图标] 使用 package 缓存图标: {}", path.to_string_lossy()),
                     );
-                    return Ok(BalloonIcon { hicon, owned: true });
+                    return Ok(hicon);
                 }
                 Err(e) => {
                     let _ = app_handle.emit(
@@ -453,13 +359,13 @@ fn select_balloon_icon(app_handle: &AppHandle, package: Option<&str>) -> Result<
     // 2. 程序目录 icon.ico
     match tauri::utils::platform::current_exe() {
         Ok(exe) => match exe.parent().map(|dir| dir.join("icon.ico")) {
-            Some(path) if path.exists() => match load_ico_hicon(&path) {
+            Some(path) if path.exists() => match load_cached_hicon(&path, load_ico_hicon) {
                 Ok(hicon) => {
                     let _ = app_handle.emit(
                         "log-message",
                         format!("[通知图标] 使用程序目录图标: {}", path.to_string_lossy()),
                     );
-                    return Ok(BalloonIcon { hicon, owned: true });
+                    return Ok(hicon);
                 }
                 Err(e) => {
                     let _ = app_handle.emit(
@@ -487,7 +393,7 @@ fn select_balloon_icon(app_handle: &AppHandle, package: Option<&str>) -> Result<
         }
     }
 
-    // 3. 系统信息图标兜底（共享句柄，禁止 DestroyIcon）
+    // 3. 系统信息图标兜底（共享句柄，不缓存、不销毁）
     // SAFETY: IDI_INFORMATION 为系统预定义图标资源，参数合法；返回的句柄为系统共享，不销毁。
     match unsafe { LoadIconW(None, IDI_INFORMATION) } {
         Ok(hicon) => {
@@ -495,7 +401,7 @@ fn select_balloon_icon(app_handle: &AppHandle, package: Option<&str>) -> Result<
                 "log-message",
                 "[通知图标] 使用系统信息图标兜底（共享句柄，不销毁）",
             );
-            Ok(BalloonIcon { hicon, owned: false })
+            Ok(hicon)
         }
         Err(e) => {
             let msg = format!("LoadIconW(IDI_INFORMATION) 失败: {}", e);
@@ -532,12 +438,10 @@ fn send_tray_balloon(
     body: &str,
     package: Option<&str>,
 ) -> Result<(), String> {
-    use std::time::Duration;
     use windows::Win32::UI::Shell::{
         Shell_NotifyIconW, NIF_INFO, NIIF_LARGE_ICON, NIIF_USER, NIM_MODIFY, NOTIFYICONDATAW,
         NOTIFYICONDATAW_0,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
     let (hwnd, uid) = find_tray_icon().map_err(|e| {
         let _ =
@@ -545,7 +449,7 @@ fn send_tray_balloon(
         e
     })?;
 
-    let icon = select_balloon_icon(app_handle, package).map_err(|e| {
+    let hicon = select_balloon_icon(app_handle, package).map_err(|e| {
         let _ = app_handle.emit("log-message", format!("[托盘通知] 通知图标不可用: {}", e));
         e
     })?;
@@ -564,41 +468,21 @@ fn send_tray_balloon(
         szInfoTitle: title_buf,
         Anonymous: NOTIFYICONDATAW_0 { uTimeout: 5000 },
         dwInfoFlags: NIIF_USER | NIIF_LARGE_ICON,
-        hBalloonIcon: icon.hicon,
+        hBalloonIcon: hicon,
         ..Default::default()
     };
 
     // SAFETY: data 在栈上完整初始化且 cbSize 正确，hWnd/uID 来自 find_tray_icon，字符串均以 NUL 结尾，
-    // hBalloonIcon 在调用及后续展示期间保持有效；FFI 仅同步读取该结构。
+    // hBalloonIcon 由进程级缓存或系统共享句柄提供，展示期间保持有效；FFI 仅同步读取该结构。
     let sent = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
     if sent.as_bool() {
         let _ = app_handle.emit(
             "log-message",
             format!("[托盘通知] 已通过托盘图标发送通知 (uID={}): {}", uid, title),
         );
-        if icon.owned {
-            // 延时销毁自有 HICON，覆盖系统通知展示/排队期间的使用
-            let raw_hicon = icon.hicon.0 as isize;
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                let hicon = HICON(raw_hicon as *mut core::ffi::c_void);
-                // SAFETY: 仅 icon.owned 为 true 时进入此分支；raw_hicon 来自本通知自有的 HICON，
-                // 已通过 isize 转入本任务，此任务拥有其唯一销毁权。
-                unsafe {
-                    let _ = DestroyIcon(hicon);
-                }
-            });
-        }
         Ok(())
     } else {
         let err = windows::core::Error::from_win32();
-        if icon.owned {
-            // SAFETY: 仅 icon.owned 为 true 时销毁；该 HICON 由本函数创建且为自有句柄，
-            // 系统共享图标（owned=false）不会进入此分支，且成功路径不会重复销毁。
-            unsafe {
-                let _ = DestroyIcon(icon.hicon);
-            }
-        }
         let msg = format!("Shell_NotifyIconW(NIM_MODIFY) 失败: {}", err);
         let _ = app_handle.emit("log-message", format!("[托盘通知] {}", msg));
         Err(msg)
@@ -731,7 +615,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    /// 32×32 透明底蓝色圆形 PNG 夹具，覆盖 GDI+ 解码与 256×256 缩放路径
+    /// 32×32 透明底蓝色圆形 PNG 夹具，覆盖 CreateIconFromResourceEx 解析 PNG 路径
     const TEST_PNG: &[u8] = &[
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 32, 0, 0, 0, 32, 8,
         6, 0, 0, 0, 115, 122, 122, 244, 0, 0, 0, 101, 73, 68, 65, 84, 120, 218, 237, 215, 203, 13,
@@ -746,8 +630,8 @@ mod tests {
     /// 程序自带图标，覆盖 LoadImageW(LR_LOADFROMFILE) 路径
     const TEST_ICO: &[u8] = include_bytes!("../icons/icon.ico");
 
-    /// GDI+ 全局初始化/释放对并发敏感，串行执行 PNG 图标用例
-    static GDIP_TEST_LOCK: Mutex<()> = Mutex::new(());
+    /// 串行执行 PNG 图标用例
+    static PNG_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct TempFile(PathBuf);
 
@@ -901,11 +785,12 @@ mod tests {
 
     #[test]
     fn test_load_png_as_hicon_creates_valid_icon() {
-        let _guard = GDIP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = PNG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let file = TempFile::new("valid.png");
         std::fs::write(file.path(), TEST_PNG).unwrap();
 
-        let hicon = load_png_as_hicon(file.path()).expect("GDI+ 应能将有效 PNG 转为 HICON");
+        let hicon = load_png_as_hicon(file.path())
+            .expect("CreateIconFromResourceEx 应能将有效 PNG 转为 HICON");
         assert!(!hicon.is_invalid());
         // SAFETY: hicon 由 load_png_as_hicon 创建且为自有句柄，尚未销毁。
         unsafe {
@@ -916,7 +801,7 @@ mod tests {
 
     #[test]
     fn test_load_png_as_hicon_returns_err_for_missing_file() {
-        let _guard = GDIP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = PNG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let file = TempFile::new("missing.png");
 
         assert!(load_png_as_hicon(file.path()).is_err());
@@ -924,11 +809,24 @@ mod tests {
 
     #[test]
     fn test_load_png_as_hicon_returns_err_for_invalid_png() {
-        let _guard = GDIP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = PNG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let file = TempFile::new("invalid.png");
         std::fs::write(file.path(), b"not a png").unwrap();
 
         assert!(load_png_as_hicon(file.path()).is_err());
+    }
+
+    #[test]
+    fn test_load_cached_hicon_reuses_same_source_without_new_handle() {
+        let _guard = PNG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let file = TempFile::new("cache-reuse.png");
+        std::fs::write(file.path(), TEST_PNG).unwrap();
+
+        let first = load_cached_hicon(file.path(), load_png_as_hicon)
+            .expect("首次加载 PNG 应成功并写入缓存");
+        let second = load_cached_hicon(file.path(), load_png_as_hicon)
+            .expect("相同来源应命中缓存");
+        assert_eq!(first.0, second.0, "相同来源应复用同一 HICON 句柄");
     }
 
     #[test]

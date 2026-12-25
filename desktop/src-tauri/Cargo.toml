@@ -1,9 +1,9 @@
 [package]
 name = "ble-notification-sync"
-version = "0.1.1"
+version.workspace = true
 description = "BLE Notification Sync - Sync phone notifications to PC via Bluetooth"
 authors = ["you"]
-edition = "2021"
+edition.workspace = true
 
 [lib]
 name = "desktop_lib"
@@ -13,37 +13,22 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+ble-notification-core.workspace = true
+
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 
 tauri-plugin-notification = "2"
 notify-rust = "4"
 
-# BLE Peripheral (cross-platform: Windows/macOS/Linux)
-ble-peripheral-rust = "0.2"
-uuid = "1"
-
-# BLE scanning for pairing (cross-platform)
-btleplug = "0.11"
-
-# Crypto
-aes-gcm = "0.10"
-hkdf = "0.12"
-sha2 = "0.10"
-rand = "0.8"
-hex = "0.4"
-
 # Async runtime
-tokio = { version = "1", features = ["full"] }
+tokio.workspace = true
 
-# Time
-chrono = "0.4"
-
-# Secure credential storage (cross-platform: Windows Credential Manager / macOS Keychain / Linux Secret Service)
-keyring = "4"
+# 单元测试专用：tauri 的 test feature 提供 MockRuntime，用于在没有窗口、没有显示环境的进程里驱动命令与 IPC
+[dev-dependencies]
+serde_json.workspace = true
+tauri = { version = "2", features = ["test"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winrt-notification = "0.5"
@@ -52,10 +37,3 @@ windows = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = 3
-panic = "abort"
-strip = true

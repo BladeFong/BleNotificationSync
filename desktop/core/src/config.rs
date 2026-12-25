@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 /// 获取 AppData 配置目录：%APPDATA%/ble-notification-sync
-fn config_dir() -> Result<PathBuf, String> {
+pub fn config_dir() -> Result<PathBuf, String> {
     #[cfg(target_os = "windows")]
     {
         let appdata = std::env::var("APPDATA")

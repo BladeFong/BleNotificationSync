@@ -1,64 +1,86 @@
-use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Emitter, Manager};
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
+use tokio::runtime::Handle;
 
-/// 通知清理状态：epoch 防抖，3 分钟内收到新通知则顺延
-pub struct NotifyState {
-    pub cleanup_epoch: AtomicU64,
+#[cfg(target_os = "windows")]
+use std::sync::atomic::Ordering;
+
+use ble_notification_core::config;
+use ble_notification_core::notify::{NotifyLog, Notifier};
+
+/// Tauri 版系统通知实现：安装版走 WinRT Toast，否则复用托盘图标发气球通知，最后回退 PowerShell。
+/// Toast 展现后的操作中心清理用 epoch 防抖，3 分钟内收到新通知则顺延。
+#[derive(Clone)]
+pub struct TauriNotifier {
+    /// Toast 使用的 AppUserModelId，取自 Tauri 应用标识（仅 Windows 的 Toast 路径使用）
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    app_id: String,
+    /// 与 Tauri 共用的异步运行时
+    runtime: Handle,
+    /// 进程级清理纪元：所有克隆共享同一个计数器（仅 Windows 的 Toast 路径使用）
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    cleanup_epoch: Arc<AtomicU64>,
 }
 
-impl Default for NotifyState {
-    fn default() -> Self {
-        Self { cleanup_epoch: AtomicU64::new(0) }
+impl TauriNotifier {
+    pub fn new(app_id: String, runtime: Handle) -> Self {
+        Self {
+            app_id,
+            runtime,
+            cleanup_epoch: Arc::new(AtomicU64::new(0)),
+        }
     }
 }
 
-/// 弹出系统通知（平台分流入口）
-pub fn send(app_handle: &AppHandle, title: &str, body: &str, package: Option<&str>) {
-    let app_handle = app_handle.clone();
-    let title = title.to_string();
-    let body = body.to_string();
-    let package = package.map(|s| s.to_string());
+impl Notifier for TauriNotifier {
+    /// 弹出系统通知（平台分流入口）
+    fn send(&self, log: NotifyLog, title: &str, body: &str, package: Option<&str>) {
+        let notifier = self.clone();
+        let title = title.to_string();
+        let body = body.to_string();
+        let package = package.map(|s| s.to_string());
 
-    tokio::spawn(async move {
-        send_inner(&app_handle, &title, &body, package.as_deref()).await;
-    });
+        self.runtime.spawn(async move {
+            send_inner(&notifier, &log, &title, &body, package.as_deref()).await;
+        });
+    }
 }
 
 #[cfg(target_os = "windows")]
-async fn send_inner(app_handle: &AppHandle, title: &str, body: &str, package: Option<&str>) {
-    if is_installed(app_handle) {
-        match send_notify_winrt(app_handle, title, body, package) {
+async fn send_inner(notifier: &TauriNotifier, log: &NotifyLog, title: &str, body: &str, package: Option<&str>) {
+    if is_installed(log) {
+        match send_notify_winrt(notifier, log, title, body, package) {
             Ok(()) => {
-                let _ = app_handle.emit("log-message", format!("通知已发送: {} - {}", title, body));
+                log.log(format!("通知已发送: {} - {}", title, body));
                 return;
             }
             Err(e) => {
-                let _ = app_handle.emit("log-message", format!("原生通知失败: {}", e));
+                log.log(format!("原生通知失败: {}", e));
             }
         }
     }
     // 托盘气球通知（复用已有托盘图标并展示自定义图标）
-    match send_tray_balloon(app_handle, title, body, package) {
+    match send_tray_balloon(log, title, body, package) {
         Ok(()) => {
-            let _ = app_handle.emit("log-message", format!("通知已发送: {} - {}", title, body));
+            log.log(format!("通知已发送: {} - {}", title, body));
             return;
         }
         Err(e) => {
-            let _ = app_handle.emit("log-message", format!("托盘通知失败: {}", e));
+            log.log(format!("托盘通知失败: {}", e));
         }
     }
     // PowerShell 通知兜底（开发版或原生通知失败时）
-    send_powershell(app_handle, title, body);
+    send_powershell(log, title, body);
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn send_inner(app_handle: &AppHandle, title: &str, body: &str, package: Option<&str>) {
+async fn send_inner(_notifier: &TauriNotifier, log: &NotifyLog, title: &str, body: &str, package: Option<&str>) {
     match send_notify_nix(title, body, package) {
         Ok(()) => {
-            let _ = app_handle.emit("log-message", format!("通知已发送: {} - {}", title, body));
+            log.log(format!("通知已发送: {} - {}", title, body));
         }
         Err(e) => {
-            let _ = app_handle.emit("log-message", format!("通知发送失败: {}", e));
+            log.log(format!("通知发送失败: {}", e));
         }
     }
 }
@@ -67,7 +89,8 @@ async fn send_inner(app_handle: &AppHandle, title: &str, body: &str, package: Op
 
 #[cfg(target_os = "windows")]
 fn send_notify_winrt(
-    app_handle: &AppHandle,
+    notifier: &TauriNotifier,
+    log: &NotifyLog,
     title: &str,
     body: &str,
     package: Option<&str>,
@@ -77,7 +100,7 @@ fn send_notify_winrt(
 
     const NO_WINDOW: u32 = 0x08000000;
 
-    let app_id = app_handle.config().identifier.clone();
+    let app_id = notifier.app_id.clone();
     let mut toast = Toast::new(&app_id)
         .title(title)
         .text1(body)
@@ -85,9 +108,9 @@ fn send_notify_winrt(
 
     let mut icon_set = false;
     if let Some(pkg) = package {
-        if let Some(app_icon_path) = crate::config::get_app_icon_path(pkg) {
+        if let Some(app_icon_path) = config::get_app_icon_path(pkg) {
             if app_icon_path.exists() {
-                let _ = app_handle.emit("log-message", format!(
+                log.log(format!(
                     "[通知图标] WinRT Toast 使用图标: {}",
                     app_icon_path.to_string_lossy()
                 ));
@@ -111,22 +134,13 @@ fn send_notify_winrt(
     toast.show().map_err(|e| format!("WinRT Toast 展现失败: {:?}", e))?;
 
     // Toast 展示后 3 分钟清理操作中心残留；期间有新通知则 epoch 递增，旧任务自动放弃
-    let my_epoch = app_handle
-        .state::<NotifyState>()
-        .cleanup_epoch
-        .fetch_add(1, Ordering::SeqCst)
-        + 1;
-    let app_handle_owned = app_handle.clone();
+    let my_epoch = notifier.cleanup_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+    let notifier_owned = notifier.clone();
     let app_id_cleanup = app_id.clone();
 
-    tokio::spawn(async move {
+    notifier.runtime.spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(180)).await;
-        if app_handle_owned
-            .state::<NotifyState>()
-            .cleanup_epoch
-            .load(Ordering::SeqCst)
-            != my_epoch
-        {
+        if notifier_owned.cleanup_epoch.load(Ordering::SeqCst) != my_epoch {
             return; // 后续通知已更新 epoch，由新任务负责清理
         }
         let ps_script = format!(
@@ -317,26 +331,22 @@ fn load_ico_hicon(
 /// 按优先级选择气球通知图标：package 缓存 PNG → 程序目录 icon.ico → 系统信息图标
 #[cfg(target_os = "windows")]
 fn select_balloon_icon(
-    app_handle: &AppHandle,
+    log: &NotifyLog,
     package: Option<&str>,
 ) -> Result<windows::Win32::UI::WindowsAndMessaging::HICON, String> {
     use windows::Win32::UI::WindowsAndMessaging::{LoadIconW, IDI_INFORMATION};
 
     // 1. package 对应的缓存 PNG
     match package {
-        Some(pkg) => match crate::config::get_app_icon_path(pkg) {
+        Some(pkg) => match config::get_app_icon_path(pkg) {
             Some(path) => match load_cached_hicon(&path, load_png_as_hicon) {
                 Ok(hicon) => {
-                    let _ = app_handle.emit(
-                        "log-message",
-                        format!("[通知图标] 使用 package 缓存图标: {}", path.to_string_lossy()),
+                    log.log(format!("[通知图标] 使用 package 缓存图标: {}", path.to_string_lossy()),
                     );
                     return Ok(hicon);
                 }
                 Err(e) => {
-                    let _ = app_handle.emit(
-                        "log-message",
-                        format!(
+                    log.log(format!(
                             "[通知图标] 加载 package 缓存图标失败 ({}): {}",
                             path.to_string_lossy(),
                             e
@@ -345,14 +355,12 @@ fn select_balloon_icon(
                 }
             },
             None => {
-                let _ = app_handle.emit(
-                    "log-message",
-                    format!("[通知图标] 未找到 package 缓存图标: {}", pkg),
+                log.log(format!("[通知图标] 未找到 package 缓存图标: {}", pkg),
                 );
             }
         },
         None => {
-            let _ = app_handle.emit("log-message", "[通知图标] 通知未携带 package，跳过缓存图标");
+            log.log("[通知图标] 通知未携带 package，跳过缓存图标");
         }
     }
 
@@ -361,16 +369,12 @@ fn select_balloon_icon(
         Ok(exe) => match exe.parent().map(|dir| dir.join("icon.ico")) {
             Some(path) if path.exists() => match load_cached_hicon(&path, load_ico_hicon) {
                 Ok(hicon) => {
-                    let _ = app_handle.emit(
-                        "log-message",
-                        format!("[通知图标] 使用程序目录图标: {}", path.to_string_lossy()),
+                    log.log(format!("[通知图标] 使用程序目录图标: {}", path.to_string_lossy()),
                     );
                     return Ok(hicon);
                 }
                 Err(e) => {
-                    let _ = app_handle.emit(
-                        "log-message",
-                        format!(
+                    log.log(format!(
                             "[通知图标] 加载程序目录图标失败 ({}): {}",
                             path.to_string_lossy(),
                             e
@@ -379,16 +383,12 @@ fn select_balloon_icon(
                 }
             },
             _ => {
-                let _ = app_handle.emit(
-                    "log-message",
-                    "[通知图标] 程序目录未找到 icon.ico，尝试系统图标兜底",
+                log.log("[通知图标] 程序目录未找到 icon.ico，尝试系统图标兜底",
                 );
             }
         },
         Err(e) => {
-            let _ = app_handle.emit(
-                "log-message",
-                format!("[通知图标] 获取程序路径失败，跳过 icon.ico: {}", e),
+            log.log(format!("[通知图标] 获取程序路径失败，跳过 icon.ico: {}", e),
             );
         }
     }
@@ -397,15 +397,13 @@ fn select_balloon_icon(
     // SAFETY: IDI_INFORMATION 为系统预定义图标资源，参数合法；返回的句柄为系统共享，不销毁。
     match unsafe { LoadIconW(None, IDI_INFORMATION) } {
         Ok(hicon) => {
-            let _ = app_handle.emit(
-                "log-message",
-                "[通知图标] 使用系统信息图标兜底（共享句柄，不销毁）",
+            log.log("[通知图标] 使用系统信息图标兜底（共享句柄，不销毁）",
             );
             Ok(hicon)
         }
         Err(e) => {
             let msg = format!("LoadIconW(IDI_INFORMATION) 失败: {}", e);
-            let _ = app_handle.emit("log-message", format!("[通知图标] {}", msg));
+            log.log(format!("[通知图标] {}", msg));
             Err(msg)
         }
     }
@@ -433,7 +431,7 @@ fn write_utf16_truncated(text: &str, buffer: &mut [u16]) {
 /// 通过现有 Tauri 托盘图标发送气球通知，并展示自定义大图标
 #[cfg(target_os = "windows")]
 fn send_tray_balloon(
-    app_handle: &AppHandle,
+    log: &NotifyLog,
     title: &str,
     body: &str,
     package: Option<&str>,
@@ -444,13 +442,12 @@ fn send_tray_balloon(
     };
 
     let (hwnd, uid) = find_tray_icon().map_err(|e| {
-        let _ =
-            app_handle.emit("log-message", format!("[托盘通知] 定位托盘图标失败: {}", e));
+        log.log(format!("[托盘通知] 定位托盘图标失败: {}", e));
         e
     })?;
 
-    let hicon = select_balloon_icon(app_handle, package).map_err(|e| {
-        let _ = app_handle.emit("log-message", format!("[托盘通知] 通知图标不可用: {}", e));
+    let hicon = select_balloon_icon(log, package).map_err(|e| {
+        log.log(format!("[托盘通知] 通知图标不可用: {}", e));
         e
     })?;
 
@@ -476,15 +473,13 @@ fn send_tray_balloon(
     // hBalloonIcon 由进程级缓存或系统共享句柄提供，展示期间保持有效；FFI 仅同步读取该结构。
     let sent = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
     if sent.as_bool() {
-        let _ = app_handle.emit(
-            "log-message",
-            format!("[托盘通知] 已通过托盘图标发送通知 (uID={}): {}", uid, title),
+        log.log(format!("[托盘通知] 已通过托盘图标发送通知 (uID={}): {}", uid, title),
         );
         Ok(())
     } else {
         let err = windows::core::Error::from_win32();
         let msg = format!("Shell_NotifyIconW(NIM_MODIFY) 失败: {}", err);
-        let _ = app_handle.emit("log-message", format!("[托盘通知] {}", msg));
+        log.log(format!("[托盘通知] {}", msg));
         Err(msg)
     }
 }
@@ -498,7 +493,7 @@ fn send_notify_nix(title: &str, body: &str, package: Option<&str>) -> Result<(),
     notification.body(body);
 
     if let Some(pkg) = package {
-        if let Some(app_icon_path) = crate::config::get_app_icon_path(pkg) {
+        if let Some(app_icon_path) = config::get_app_icon_path(pkg) {
             notification.icon(&app_icon_path.to_string_lossy());
         }
     }
@@ -512,14 +507,14 @@ fn send_notify_nix(title: &str, body: &str, package: Option<&str>) -> Result<(),
 // ── Windows: 安装版检测 ──
 
 #[cfg(target_os = "windows")]
-fn is_installed(app_handle: &AppHandle) -> bool {
+fn is_installed(log: &NotifyLog) -> bool {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x08000000;
 
     let exe_path = match tauri::utils::platform::current_exe() {
         Ok(p) => p.to_string_lossy().to_string(),
         Err(e) => {
-            let _ = app_handle.emit("log-message", format!("[通知检测] 获取运行路径失败: {}", e));
+            log.log(format!("[通知检测] 获取运行路径失败: {}", e));
             return false;
         }
     };
@@ -536,13 +531,13 @@ fn is_installed(app_handle: &AppHandle) -> bool {
     {
         Ok(o) => o,
         Err(e) => {
-            let _ = app_handle.emit("log-message", format!("[通知检测] 注册表查询失败: {}", e));
+            log.log(format!("[通知检测] 注册表查询失败: {}", e));
             return false;
         }
     };
 
     if !output.status.success() {
-        let _ = app_handle.emit("log-message", "[通知检测] 注册表查询无结果，使用 PowerShell 通知");
+        log.log("[通知检测] 注册表查询无结果，使用 PowerShell 通知");
         return false;
     }
 
@@ -555,7 +550,7 @@ fn is_installed(app_handle: &AppHandle) -> bool {
         .unwrap_or("");
 
     if install_path.is_empty() {
-        let _ = app_handle.emit("log-message", "[通知检测] 注册表中 InstallLocation 为空，使用 PowerShell 通知");
+        log.log("[通知检测] 注册表中 InstallLocation 为空，使用 PowerShell 通知");
         return false;
     }
 
@@ -563,9 +558,9 @@ fn is_installed(app_handle: &AppHandle) -> bool {
     let install_lower = install_path.to_lowercase();
     let matched = exe_lower.contains(&install_lower);
 
-    let _ = app_handle.emit("log-message", format!("[通知检测] 运行路径: {}", exe_lower));
-    let _ = app_handle.emit("log-message", format!("[通知检测] 安装路径: {}", install_lower));
-    let _ = app_handle.emit("log-message", format!("[通知检测] 路径匹配: {}", matched));
+    log.log(format!("[通知检测] 运行路径: {}", exe_lower));
+    log.log(format!("[通知检测] 安装路径: {}", install_lower));
+    log.log(format!("[通知检测] 路径匹配: {}", matched));
 
     matched
 }
@@ -573,7 +568,7 @@ fn is_installed(app_handle: &AppHandle) -> bool {
 // ── Windows: PowerShell BalloonTip 兜底 ──
 
 #[cfg(target_os = "windows")]
-fn send_powershell(app_handle: &AppHandle, title: &str, body: &str) {
+fn send_powershell(log: &NotifyLog, title: &str, body: &str) {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x08000000;
 
@@ -597,14 +592,14 @@ fn send_powershell(app_handle: &AppHandle, title: &str, body: &str) {
     {
         Ok(output) => {
             if output.status.success() {
-                let _ = app_handle.emit("log-message", "PowerShell 通知已发送".to_string());
+                log.log("PowerShell 通知已发送".to_string());
             } else {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                let _ = app_handle.emit("log-message", format!("PowerShell 通知失败: {}", stderr));
+                log.log(format!("PowerShell 通知失败: {}", stderr));
             }
         }
         Err(e) => {
-            let _ = app_handle.emit("log-message", format!("PowerShell 启动失败: {}", e));
+            log.log(format!("PowerShell 启动失败: {}", e));
         }
     }
 }

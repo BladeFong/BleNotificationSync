@@ -1,0 +1,39 @@
+[workspace]
+resolver = "2"
+members = ["core", "src-tauri"]
+
+[workspace.package]
+version = "0.1.1"
+edition = "2021"
+
+[workspace.dependencies]
+ble-notification-core = { path = "core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = "1"
+
+# BLE Peripheral (cross-platform: Windows/macOS/Linux)
+ble-peripheral-rust = "0.2"
+
+# Crypto
+aes-gcm = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+hex = "0.4"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Time
+chrono = "0.4"
+
+# Secure credential storage (cross-platform: Windows Credential Manager / macOS Keychain / Linux Secret Service)
+keyring = "4"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

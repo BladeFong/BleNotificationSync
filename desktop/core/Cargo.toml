@@ -1,0 +1,29 @@
+[package]
+name = "ble-notification-core"
+version.workspace = true
+edition.workspace = true
+description = "BLE Notification Sync 桌面接收端共享业务核心（不依赖 UI 框架）"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+# BLE Peripheral (cross-platform: Windows/macOS/Linux)
+ble-peripheral-rust.workspace = true
+
+# Crypto
+aes-gcm.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+rand.workspace = true
+hex.workspace = true
+
+# Async runtime
+tokio.workspace = true
+
+# Time
+chrono.workspace = true
+
+# Secure credential storage (cross-platform: Windows Credential Manager / macOS Keychain / Linux Secret Service)
+keyring.workspace = true

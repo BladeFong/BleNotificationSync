@@ -104,7 +104,7 @@ jobs:
           $staging = Join-Path $env:RUNNER_TEMP "ble-notification-sync-windows"
           if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item "desktop/src-tauri/target/release/ble-notification-sync.exe" (Join-Path $staging "ble-notification-sync.exe")
+          Copy-Item "desktop/target/release/ble-notification-sync.exe" (Join-Path $staging "ble-notification-sync.exe")
           $zip = "desktop/ble-notification-sync_${version}_windows_x64.zip"
           Compress-Archive -Path (Join-Path $staging "*") -DestinationPath $zip -Force
           for ($i = 0; $i -lt 20; $i++) {
@@ -123,7 +123,7 @@ jobs:
           set -euo pipefail
           version=$(node -e "console.log(JSON.parse(require('fs').readFileSync('desktop/src-tauri/tauri.conf.json','utf8')).version)")
           staging=$(mktemp -d)
-          cp desktop/src-tauri/target/release/ble-notification-sync "$staging/ble-notification-sync"
+          cp desktop/target/release/ble-notification-sync "$staging/ble-notification-sync"
           chmod +x "$staging/ble-notification-sync"
           tarball="desktop/ble-notification-sync_${version}_linux_x64.tar.gz"
           tar -czf "$tarball" -C "$staging" ble-notification-sync

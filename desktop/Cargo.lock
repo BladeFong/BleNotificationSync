@@ -337,6 +337,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ble-notification-sync-web"
+version = "0.1.1"
+dependencies = [
+ "ble-notification-core",
+ "embed-resource",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ble-peripheral-rust"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -5,7 +5,9 @@ use crate::events::{CoreEvent, EventBus};
 pub struct NotifyLog(EventBus);
 
 impl NotifyLog {
-    pub(crate) fn new(bus: EventBus) -> Self {
+    /// 为事件总线构造日志出口：`Core::send_notification` 之外的调用方（如各版本外壳核对
+    /// 自己通知实现写回的过程日志）据此拿到通往同一条总线的出口
+    pub fn new(bus: EventBus) -> Self {
         Self(bus)
     }
 

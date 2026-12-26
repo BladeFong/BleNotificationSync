@@ -1,6 +1,8 @@
 /// 托盘菜单文案
 pub struct TrayMenuText {
     pub show: &'static str,
+    /// 打开 Web 控制台：Web 版托盘首项，由托盘宿主在本地调起浏览器
+    pub open_console: &'static str,
     pub start_service: &'static str,
     pub autostart: &'static str,
     pub silent: &'static str,
@@ -32,6 +34,7 @@ pub fn tray_menu_text() -> TrayMenuText {
     if is_chinese_locale() {
         TrayMenuText {
             show: "显示窗口",
+            open_console: "打开控制台",
             start_service: "启动服务",
             autostart: "开机自启动",
             silent: "静默启动服务",
@@ -40,6 +43,7 @@ pub fn tray_menu_text() -> TrayMenuText {
     } else {
         TrayMenuText {
             show: "Show Window",
+            open_console: "Open Console",
             start_service: "Start Service",
             autostart: "Auto Start",
             silent: "Silent Start",

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 
 pub use events::{CoreEvent, EventBus};
-pub use notify::{NotifyLog, Notifier};
+pub use notify::{Notifier, NotifyLog};
 
 /// 事件总线容量：订阅者落后超过该条数会收到 Lagged，日志类事件允许丢弃
 const EVENT_BUS_CAPACITY: usize = 256;

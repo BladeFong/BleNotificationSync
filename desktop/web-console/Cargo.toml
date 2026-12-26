@@ -1,0 +1,19 @@
+[package]
+name = "ble-notification-sync-web"
+version.workspace = true
+edition.workspace = true
+description = "BLE Notification Sync 桌面接收端 Web 控制台版本（不含 UI 框架的后台进程，托盘与通知交给伴生进程）"
+
+[dependencies]
+ble-notification-core.workspace = true
+
+# Async runtime
+tokio.workspace = true
+
+# 序列化
+serde.workspace = true
+serde_json.workspace = true
+
+# 构建期把应用图标与版本信息嵌入 Windows 可执行文件
+[build-dependencies]
+embed-resource = "3"

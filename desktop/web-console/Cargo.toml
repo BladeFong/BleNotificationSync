@@ -14,6 +14,10 @@ tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+# 内嵌 HTTP 控制台与 SSE
+axum.workspace = true
+tokio-stream.workspace = true
+
 # 构建期把应用图标与版本信息嵌入 Windows 可执行文件
 [build-dependencies]
 embed-resource = "3"

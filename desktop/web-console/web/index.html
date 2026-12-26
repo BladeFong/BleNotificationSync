@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light">
+    <title>BLE Notification Sync</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <main class="container">
+        <header class="masthead">
+            <h1>BLE Notification Sync</h1>
+        </header>
+
+        <section class="status-section" aria-labelledby="statusLabel">
+            <div class="status-item">
+                <span id="statusLabel" class="label" data-i18n="status">状态:</span>
+                <span id="status" class="value" data-i18n="stopped">未启动</span>
+            </div>
+        </section>
+
+        <div class="button-group">
+            <button id="startBtn" type="button" class="btn btn-primary" data-i18n="start">启动服务</button>
+            <button id="stopBtn" type="button" class="btn btn-danger" disabled data-i18n="stop">停止服务</button>
+            <button id="pairBtn" type="button" class="btn btn-secondary" disabled data-i18n="pair">扫码绑定</button>
+        </div>
+
+        <section class="device-section" aria-labelledby="devicesLabel">
+            <div class="section-header">
+                <span id="devicesLabel" class="label" data-i18n="paired_devices">已绑定设备:</span>
+                <span id="deviceCount" class="value">0</span>
+            </div>
+            <div id="deviceList" class="device-list" aria-live="polite"></div>
+        </section>
+
+        <section class="log-section">
+            <div id="logBox" class="log-box" role="log" aria-live="polite" aria-label="运行日志" data-i18n-aria-label="logs"></div>
+        </section>
+    </main>
+
+    <dialog id="pairDialog" class="pair-dialog" aria-labelledby="pairTitle">
+        <div class="pair-dialog-body">
+            <h2 id="pairTitle" class="pair-title" data-i18n="pair">扫码绑定</h2>
+            <p class="pair-hint" data-i18n="pair_hint">使用手机 APP 扫描下方二维码</p>
+            <p id="pcNameDisplay" class="pair-device" data-i18n="pair_loading">设备名: 获取中...</p>
+            <div id="qrContainer" class="qr-container">
+                <div class="loading-spinner" role="status"></div>
+            </div>
+            <button id="closePairBtn" type="button" class="btn btn-primary pair-close" data-i18n="close">关闭</button>
+        </div>
+    </dialog>
+
+    <script src="/qrcode.js"></script>
+    <script src="/qrcode_UTF8.js"></script>
+    <script type="module" src="/app.js"></script>
+</body>
+</html>

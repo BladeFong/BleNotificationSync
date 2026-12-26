@@ -23,7 +23,7 @@ releases/
 
 ### 1. 桌面端 (Windows / Linux / macOS)
 请在项目 GitHub 主页右侧的 **Releases** 模块中下载对应平台的正式包，具体文件名以各版本 Release 资产列表为准（文件名包含平台与架构标识）：
-- **Windows**：安装版提供 MSI 与 NSIS Setup 安装程序；免安装版提供 zip（解压后直接运行 exe）。Web 控制台版另提供 `..._windows_x64_web.zip`（含 `ble-notification-sync-web.exe` 与 `simple-tray-host.exe`，解压后直接运行）。
+- **Windows**：安装版提供 MSI 与 NSIS Setup 安装程序；免安装版提供 zip（解压后直接运行 exe）。Web 控制台版另提供 `..._windows_x64_web_setup.exe`（按用户安装，注册 AppUserModelID `com.ble-notification-sync-st.desktop`，通知经宿主走 WinRT Toast）与 `..._windows_x64_web.zip`（绿色包，含 `ble-notification-sync-web.exe` 与 `simple-tray-host.bin`，解压后直接运行，通知走经典托盘气泡）。
 - **Linux**：提供 AppImage、deb、rpm 安装包；免安装版提供 tar.gz（解压后运行 `chmod +x ble-notification-sync` 赋予权限并启动）。Web 控制台版另提供 `..._linux_x64_web.tar.gz`（含 `ble-notification-sync-web` 与 `simple-tray-host`）。
 - **macOS**：提供 dmg 与 app.tar.gz 应用包。Web 控制台版另提供 `..._macos_<arch>_web.tar.gz`（含 `ble-notification-sync-web` 与 `simple-tray-host`）。
 

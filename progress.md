@@ -1,5 +1,14 @@
 # Progress Log
 
+## 2026-12-27 — Web 控制台版适配 simple-tray-host v0.1.4：AUMID Toast、操作中心过期与 Windows 安装包
+
+- **宿主版本与文件名**：发布流程与本地包改用 SimpleTrayHost v0.1.4；Windows 宿主资产为 `simple-tray-host-windows-amd64.bin`（仍是 PE，按完整路径以子进程启动），程序在 Windows 上查找同目录的 `simple-tray-host.bin`，绿色包内保持 `.bin` 后缀防双击。
+- **安装版 WinRT Toast（--aumid）**：新增 NSIS 安装包（`desktop/web-console/installer/windows.nsi` 与 `set-shortcut-aumid.ps1`）：按用户安装到 `%LOCALAPPDATA%\Programs\BLE Notification Sync Web`，写 `HKCU\Software\Classes\AppUserModelId\com.ble-notification-sync-st.desktop`（DisplayName、IconUri），并用 IPropertyStore 给开始菜单快捷方式写入同一 AUMID，卸载时清理。程序启动时查该注册表键存在才把 `--aumid com.ble-notification-sync-st.desktop` 传给宿主（`TrayHostLaunch.aumid`），未注册（绿色包）不传，宿主回退经典托盘气泡。
+- **操作中心停留时间**：`notify` 消息新增 `expireAfter: 180000`（宿主 protocol v3 字段，仅 WinRT Toast 路径映射为 `ExpirationTime`），与 Tauri 版“3 分钟后清理操作中心”对齐且无需 PowerShell；其他平台宿主忽略该字段。
+- **发布流程**：Windows Web 步骤新增 NSIS 安装包构建（缺 makensis 时现场安装 NSIS），上传 zip（含 `simple-tray-host.bin`）与 `ble-notification-sync_<version>_windows_x64_web_setup.exe`；Linux / macOS 步骤宿主下载改为 v0.1.4。
+- **验证结果**：`cargo test -p ble-notification-sync-web` 全部通过（含新增 `expireAfter` 序列化、`--aumid` 传参、AUMID 判定用例）；`cargo check -p ble-notification-sync-web --target x86_64-pc-windows-gnu --tests` 通过；WSL 用 makensis 3.10 编译安装包成功并按 v0.1.4 重打绿色 zip（`desktop/ble-notification-sync_0.1.1_windows_x64_web.zip` 与 `..._web_setup.exe`）；工作流 YAML 解析通过。
+- **待实机验证**：安装包在 Windows 上的安装与卸载、快捷方式 AUMID 写入与 WinRT Toast 显示、操作中心 3 分钟过期、绿色包仍走经典气泡。
+
 ## 2026-12-26 — 桌面双版本：共享 core、Web 控制台版与 simple-tray-host 接入
 
 - **workspace 与共享核心**：`desktop` 改为 Cargo workspace（`core` / `src-tauri` / `web-console`）。新增 `ble-notification-core` 承载 BLE GATT 服务、分片重组、协议、加解密、绑定存储、配置、系统凭据库访问、托盘菜单文案与 panic 钩子，不依赖 UI 框架；异步任务经注入的 `tokio::runtime::Handle` 启动，事件经 `EventBus` 广播（日志 / BLE 状态 / 设备注册），通知经 `Notifier` trait 与 `NotifyLog` 派发。Tauri 版瘦身为壳（命令薄包装、事件转发、`TauriNotifier`），命令名、事件名、日志文案与通知三级回退不变；菜单 id 收敛为常量；事件积压（`Lagged`）时按核心当前状态补同步。core 导出面随后按两版实际使用收窄。

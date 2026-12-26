@@ -104,13 +104,13 @@ cd desktop
 npm install
 npx tauri dev
 
-# Web 控制台版：构建二进制，并把 simple-tray-host（Windows 为 simple-tray-host.exe）放到可执行文件同目录
+# Web 控制台版：构建二进制，并把 simple-tray-host（Windows 为 simple-tray-host.bin）放到可执行文件同目录
 cd desktop
 cargo build --release -p ble-notification-sync-web
 ./target/release/ble-notification-sync-web
 ```
 
-Web 控制台版的 `simple-tray-host` 取自 SimpleTrayHost v0.1.3 Release，也可用环境变量 `BLE_NOTIFICATION_SYNC_TRAY_HOST` 指定路径。两版共用配置目录、系统凭据库与自启动注册表项，不要同时运行。
+Web 控制台版的 `simple-tray-host` 取自 SimpleTrayHost v0.1.4 Release（Windows 发布物名为 `simple-tray-host-windows-amd64.bin`，放入包内保持 `.bin` 后缀防双击），也可用环境变量 `BLE_NOTIFICATION_SYNC_TRAY_HOST` 指定路径。Windows 安装包（Release 中的 `..._windows_x64_web_setup.exe`）按用户安装到 `%LOCALAPPDATA%\Programs\BLE Notification Sync Web`，并注册 AppUserModelID `com.ble-notification-sync-st.desktop` 与带该 AUMID 的开始菜单快捷方式；程序检测到该注册后启动宿主时传 `--aumid`，通知经宿主走 WinRT Toast（操作中心停留约 3 分钟后移除）。绿色 zip 不注册 AUMID，通知走经典托盘气泡。两版共用配置目录、系统凭据库与自启动注册表项，不要同时运行。
 
 ### 2. 集成 Android SDK
 
@@ -195,7 +195,7 @@ sdk.sendNotification(
    - Android 12+ (API 31+) 需要 `BLUETOOTH_SCAN` 和 `BLUETOOTH_CONNECT` 动态权限。
    - 在部分 OEM 系统（如小米、华为、OPPO）上，系统级 GPS 位置总开关关闭会导致 BLE 扫描静默返回 0 结果，调用前需确保位置服务处于开启状态。
 3. **Web 控制台版注意事项**：
-   - 通知经 `simple-tray-host` 以系统气泡呈现，不进入 Windows 操作中心；“通知已发送”表示宿主已受理，呈现失败会写进控制台日志。
+   - 通知经 `simple-tray-host` 呈现：绿色包走经典托盘气泡，不进入 Windows 操作中心；安装包安装后走 WinRT Toast（操作中心停留约 3 分钟后移除）。“通知已发送”表示宿主已受理，呈现失败会写进控制台日志。
    - Linux 需要 StatusNotifierItem 宿主（KDE，或带 AppIndicator 扩展的 GNOME）才能显示托盘。
    - 托盘图标源图为 64×64，高 DPI 下清晰度受源图限制（两版相同）。
 

@@ -104,13 +104,13 @@ cd desktop
 npm install
 npx tauri dev
 
-# Web console edition: build the binary and place simple-tray-host (simple-tray-host.exe on Windows) next to it
+# Web console edition: build the binary and place simple-tray-host (simple-tray-host.bin on Windows) next to it
 cd desktop
 cargo build --release -p ble-notification-sync-web
 ./target/release/ble-notification-sync-web
 ```
 
-`simple-tray-host` comes from the SimpleTrayHost v0.1.3 release, or can be pointed to via the `BLE_NOTIFICATION_SYNC_TRAY_HOST` environment variable. The two editions share the config directory, system credential store and autostart registry entry — do not run them at the same time.
+`simple-tray-host` comes from the SimpleTrayHost v0.1.4 release (the Windows release asset is `simple-tray-host-windows-amd64.bin`, shipped with its `.bin` suffix kept), or can be pointed to via the `BLE_NOTIFICATION_SYNC_TRAY_HOST` environment variable. The Windows installer (`..._windows_x64_web_setup.exe` in the release) installs per user to `%LOCALAPPDATA%\Programs\BLE Notification Sync Web`, registers the AppUserModelID `com.ble-notification-sync-st.desktop` and a Start menu shortcut carrying that AUMID; when that registration is present the app passes `--aumid` to the host and notifications use WinRT Toast (removed from the Action Center after about 3 minutes). The portable zip registers no AUMID and uses classic tray balloons. The two editions share the config directory, system credential store and autostart registry entry — do not run them at the same time.
 
 ### 2. Integrate the Android SDK
 
@@ -196,7 +196,7 @@ sdk.sendNotification(
    - Android 12+ (API 31+) requires the `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT` runtime permissions.
    - On some OEM systems (e.g. Xiaomi, Huawei, OPPO), turning off the system-wide GPS location switch causes BLE scanning to silently return zero results. Make sure location services are enabled before scanning.
 3. **Web console edition notes**:
-   - Notifications are shown as system balloons through `simple-tray-host` and are not kept in the Windows Action Center; "notification sent" means the host accepted it, and presentation failures are written to the console log.
+   - Notifications are presented through `simple-tray-host`: the portable zip uses classic tray balloons (not kept in the Windows Action Center), while the installed form uses WinRT Toast (removed from the Action Center after about 3 minutes). "Notification sent" means the host accepted it, and presentation failures are written to the console log.
    - Linux needs a StatusNotifierItem host (KDE, or GNOME with the AppIndicator extension) to show the tray icon.
    - The tray icon source is 64×64, so high-DPI sharpness is limited by the source image (same for both editions).
 

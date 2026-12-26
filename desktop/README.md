@@ -24,11 +24,13 @@
   ```bash
   cd desktop
   cargo build --release -p ble-notification-sync-web
-  # 从 SimpleTrayHost v0.1.3 Release 下载对应平台的托盘宿主，
-  # 改名为 simple-tray-host（Windows 为 simple-tray-host.exe）放到可执行文件同目录，
-  # 或经环境变量 BLE_NOTIFICATION_SYNC_TRAY_HOST 指定路径
+  # 从 SimpleTrayHost v0.1.4 Release 下载对应平台的托盘宿主：
+  # Windows 为 simple-tray-host-windows-amd64.bin，放到可执行文件同目录并保持 simple-tray-host.bin 命名；
+  # 其他平台改名为 simple-tray-host；也可用环境变量 BLE_NOTIFICATION_SYNC_TRAY_HOST 指定路径
   ./target/release/ble-notification-sync-web
   ```
+
+  Windows 安装包由 `web-console/installer/windows.nsi` 定义（`makensis /DVERSION=<版本> /DSTAGE_DIR=<含两个可执行文件的目录> /DOUTFILE=<输出路径> windows.nsi`），按用户安装并注册 AppUserModelID `com.ble-notification-sync-st.desktop` 与开始菜单快捷方式；安装版通知经宿主走 WinRT Toast，绿色包走经典气泡。
 
   启动后托盘菜单“打开控制台”或左键单击托盘会在默认浏览器打开控制台（仅监听 127.0.0.1，随机端口与令牌）；静默模式开启时启动即开启 BLE 服务且不打开控制台。
 

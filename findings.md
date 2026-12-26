@@ -97,18 +97,20 @@
 | Web 版控制台：仅监听 `127.0.0.1`，随机端口与每次启动随机的 64 位 hex 令牌 | 令牌校验（`Authorization: Bearer` 或 `EventSource` 用的查询参数，常量时间比较）加 Host 头精确匹配（`127.0.0.1:<port>` / `localhost:<port>`）双重校验，空令牌拒绝全部 `/api` |
 | Web 版 SSE：事件名沿用 `log-message` / `ble-status-sync` / `device-registered`，连接先回放当前状态与最近 200 行日志再接实时流，按事件序号去重 | 控制台打开即可看到历史日志；单连接 `Lagged` 时补发当前状态与设备刷新信号 |
 | Web 版页面：原生 HTML/CSS/JS 无构建、编译期内嵌进库；日志 DOM 上限 500 条；手机侧数据一律 `textContent` 渲染；二维码服务 UUID 取自 `/api/device-info` | 与 Tauri 版同源页面风格，交互一致；避免手机可控数据注入页面与 DOM 无限增长 |
-| Web 版托盘宿主 v0.1.3（固定版本）：1/2/4/8/16/30 秒退避重拉，测试可注入时序（`TrayHostTiming` / `start_with_timing`）；退避重置条件为稳定运行满 30 秒再退出才算新故障周期 | 宿主就绪后立刻崩溃时按原字面“就绪即重置”会形成亚秒级紧密重启循环 |
+| Web 版托盘宿主 v0.1.4（固定版本，protocol v3 兼容）：1/2/4/8/16/30 秒退避重拉，测试可注入时序（`TrayHostTiming` / `start_with_timing`）；退避重置条件为稳定运行满 30 秒再退出才算新故障周期 | 宿主就绪后立刻崩溃时按原字面“就绪即重置”会形成亚秒级紧密重启循环 |
 | Web 版托盘客户端：通知与勾选回写以收到宿主 `ack` 为成功；勾选态按菜单顺序重放（重连后、重放期间并发以调用方为准）；写入失败或取消即收回连接并重拉；首个连接不发 `Ready`；宿主 stderr 逐行转为日志事件 | 连接损坏不再被视为可用；重连后菜单勾选与程序状态一致；宿主失败原因可诊断 |
 | Web 版启动顺序：绑定 `127.0.0.1:0` 与生成令牌/URL → 读持久化状态写托盘资源 → 拉起宿主并等待首次就绪（15 秒上限）→ 创建 notifier 与 core → 按核心状态回写勾选 → 启动 HTTP → 写地址文件 → 静默模式行为 | `TrayHostNotifier` 依赖已启动的宿主，宿主依赖托盘配置，核心依赖 notifier，顺序由依赖决定 |
 | Web 版托盘“启动服务”勾选以核心状态为权威：核心事件循环内处理 `BleStatus`（回写前复读 `core.is_service_running()`），全部 `set_checked` 在主事件循环串行执行 | 静默启动、异步启动失败复位、HTTP 启停路径都能同步，且不存在旧值覆盖 |
-| 发布流程：Web 版 `-web` 资产（Windows zip、Linux/macOS tar.gz），宿主从 SimpleTrayHost v0.1.3 Release 下载并按 SHA256SUMS 校验后改名 `simple-tray-host(.exe)` 打进包内 | 程序按可执行文件同目录查找宿主；资产直接采用上游发布物而非源码构建 |
+| 发布流程：Web 版 `-web` 资产（Windows zip 与 NSIS 安装包、Linux/macOS tar.gz），宿主从 SimpleTrayHost v0.1.4 Release 下载并按 SHA256SUMS 校验；Windows 宿主资产 `simple-tray-host-windows-amd64.bin` 以 `simple-tray-host.bin` 打进包内（保持 `.bin` 防双击），其他平台为 `simple-tray-host` | 程序按可执行文件同目录查找宿主；资产直接采用上游发布物而非源码构建 |
+| Web 版安装包（NSIS，按用户安装）与 AUMID | 安装 `ble-notification-sync-web.exe`、`simple-tray-host.bin`、`uninstall.exe` 到 `%LOCALAPPDATA%\Programs\BLE Notification Sync Web`；写 `HKCU\Software\Classes\AppUserModelId\com.ble-notification-sync-st.desktop`（DisplayName、IconUri），并用 IPropertyStore 给开始菜单快捷方式写入同一 AUMID；程序启动时查该注册表键存在才给宿主传 `--aumid`，未注册（绿色包）不传，宿主走经典气泡 |
+| Web 版通知在操作中心停留 3 分钟 | Tauri 版在 Toast 后 3 分钟用 PowerShell `History.Clear` 清理；Web 版在 `notify` 消息携带 `expireAfter: 180000`（宿主 protocol v3 字段，仅 WinRT Toast 路径映射为 `ExpirationTime`），不拉起 PowerShell，宿主在其他通知路径忽略该字段 |
 
 ### 已知限制
 
 - 两版共用配置目录（`%APPDATA%\ble-notification-sync` 或 `~/.config/ble-notification-sync`）、系统凭据库与自启动注册表项，不设计为同时运行。
 - 托盘图标源图两版同为 64×64（仓库内无高分辨率版本），高 DPI 下清晰度受源图限制；`src-tauri/icons` 的 `icon.icns` 与 `Square*.png` 仍为脚手架默认图案（macOS 包图标与 Windows 不一致）。
 - “通知已发送”表示宿主已受理并处理，不保证已呈现；宿主派发失败只写 stderr，经 `HostLog` 事件进入控制台日志。
-- Web 版托盘气泡通知不进入 Windows 操作中心（Tauri 安装版的 WinRT Toast 行为未变）。
+- Web 版绿色包通知走经典托盘气泡、不进入 Windows 操作中心；安装包形态经宿主 WinRT Toast 进入操作中心，约 3 分钟后按 `ExpirationTime` 移除（Tauri 安装版仍为其自身的 WinRT Toast 加 PowerShell 清理）。
 - Tauri 壳在 Windows GNU 目标下运行单元测试需复制测试程序到 Windows 本地目录（缺 `WebView2Loader.dll`，且测试目标无应用清单导致 `TaskDialogIndirect` 入口缺失）；`cargo test -p ble-notification-sync --target x86_64-pc-windows-gnu` 必须带 `--lib`（不带时会链接 cdylib 并报 `export ordinal too large`）。
 - `tray_host` 退避序列用例对进程创建耗时敏感，并行全量运行时偶发失败，单独运行通过。
-- MSVC 资源编译路径未在本机执行（本机无该工具链），由 CI 的 Windows 构建覆盖；Web 版实机端到端（真实宿主、浏览器打开、托盘交互、静默模式起 BLE、退出清理）待用户验证。
+- MSVC 资源编译路径未在本机执行（本机无该工具链），由 CI 的 Windows 构建覆盖；NSIS 安装包在 WSL 用 makensis 3.10 编译通过，安装/卸载、快捷方式 AUMID 写入（PowerShell IPropertyStore）与 WinRT Toast 显示待 Windows 实机验证；Web 版实机端到端（真实宿主、浏览器打开、托盘交互、静默模式起 BLE、退出清理）待用户验证。

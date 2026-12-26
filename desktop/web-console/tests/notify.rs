@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ble_notification_core::{CoreEvent, EventBus, Notifier, NotifyLog};
-use ble_notification_sync_web::notify::TrayHostNotifier;
+use ble_notification_sync_web::notify::{TrayHostNotifier, NOTIFY_EXPIRE_AFTER_MS};
 use serde_json::Value;
 use tokio::runtime::Handle;
 
@@ -50,6 +50,10 @@ async fn notifier_sends_notify_and_logs_success() {
     assert!(
         value.get("icon").is_none(),
         "未提供 package 时不应带 icon 字段"
+    );
+    assert_eq!(
+        value["expireAfter"], NOTIFY_EXPIRE_AFTER_MS,
+        "通知应携带操作中心停留时长 expireAfter"
     );
     host.shutdown().await;
 }

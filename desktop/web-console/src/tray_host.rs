@@ -39,13 +39,16 @@ const CONNECTION_INTERRUPTED: &str = "向托盘宿主的写入没有完成，已
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-/// 拉起宿主所需的两个路径
+/// 拉起宿主所需的路径与参数
 #[derive(Debug, Clone)]
 pub struct TrayHostLaunch {
     /// simple-tray-host 可执行文件，按文件路径使用，原样交给系统解析
     pub host_path: PathBuf,
     /// 托盘配置文件，即 `tray_config::write` 的返回值；启动时转成绝对路径传给宿主
     pub config_path: PathBuf,
+    /// 传给宿主的 `--aumid`：仅 Windows 上已注册 AppUserModelID 时设置，宿主据此启用 WinRT Toast；
+    /// 未设置或宿主 WinRT 调用失败时回退经典托盘气泡
+    pub aumid: Option<String>,
 }
 
 /// 宿主客户端的时序参数，默认值即既定行为
@@ -91,6 +94,8 @@ pub struct TrayNotification {
     pub body: String,
     /// 通知大图标的 PNG 文件绝对路径；为 None 时用系统默认图标
     pub icon: Option<PathBuf>,
+    /// Windows WinRT Toast 在操作中心的停留时长（毫秒）；None 用系统默认。宿主在其他通知路径忽略
+    pub expire_after: Option<u32>,
 }
 
 /// 宿主对外汇报的事件
@@ -335,7 +340,12 @@ impl TrayHost {
         if notification.title.trim().is_empty() || notification.body.trim().is_empty() {
             return Err(TrayHostError::BlankText);
         }
-        let TrayNotification { title, body, icon } = notification;
+        let TrayNotification {
+            title,
+            body,
+            icon,
+            expire_after,
+        } = notification;
         let shared = self.shared();
         shared
             .request(&ParentMessage::Notify {
@@ -343,6 +353,7 @@ impl TrayHost {
                 title,
                 body,
                 icon: icon.map(|path| path.to_string_lossy().into_owned()),
+                expire_after,
             })
             .await
     }
@@ -751,9 +762,11 @@ async fn wait_for_ready(receiver: &mut oneshot::Receiver<ReadyInfo>) -> ReadyInf
 
 fn spawn_host(shared: &Shared) -> io::Result<Child> {
     let mut command = tokio::process::Command::new(&shared.launch.host_path);
+    command.arg("--config").arg(&shared.launch.config_path);
+    if let Some(aumid) = &shared.launch.aumid {
+        command.arg("--aumid").arg(aumid);
+    }
     command
-        .arg("--config")
-        .arg(&shared.launch.config_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

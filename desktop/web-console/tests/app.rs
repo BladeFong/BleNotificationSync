@@ -307,7 +307,7 @@ fn tray_host_path_from_uses_exe_directory_and_override() {
     );
 
     let expected_name = if cfg!(windows) {
-        "simple-tray-host.exe"
+        "simple-tray-host.bin"
     } else {
         "simple-tray-host"
     };
@@ -664,4 +664,26 @@ async fn click_quit_returns_quit_without_writing_tray_or_changing_core() {
         dir.received_lines(1)
     );
     host.shutdown().await;
+}
+
+// ── AppUserModelID 传参判定 ──
+
+#[test]
+fn host_aumid_only_when_aumid_registered() {
+    assert_eq!(
+        app::host_aumid(true),
+        Some("com.ble-notification-sync-st.desktop".to_string())
+    );
+    assert_eq!(app::host_aumid(false), None);
+    assert_eq!(
+        app::APP_USER_MODEL_ID,
+        "com.ble-notification-sync-st.desktop"
+    );
+
+    #[cfg(not(windows))]
+    assert_eq!(
+        app::query_host_aumid(),
+        None,
+        "非 Windows 平台不启用 WinRT Toast"
+    );
 }

@@ -20,6 +20,9 @@ pub(crate) enum ParentMessage {
         /// 通知大图标的文件系统绝对路径，省略时用系统默认图标
         #[serde(skip_serializing_if = "Option::is_none")]
         icon: Option<String>,
+        /// Windows WinRT Toast 在操作中心的停留时长（毫秒）；省略或 0 用系统默认，宿主在其他通知路径忽略
+        #[serde(rename = "expireAfter", skip_serializing_if = "Option::is_none")]
+        expire_after: Option<u32>,
     },
     /// 原地更新已存在菜单项的勾选态，宿主更新后回执 Ack。
     /// 标识是目标菜单项的标识，回执原样回传它，因此同一菜单项在途的更新必须串行

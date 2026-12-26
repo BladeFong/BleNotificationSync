@@ -129,11 +129,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "读取 workspace 元数据失败" }
           $version = ($metadata.packages | Where-Object { $_.name -eq "ble-notification-sync-web" }).version
           if (-not $version) { throw "无法从 desktop/Cargo.toml 读取 Web 控制台版本号" }
-          $asset = "simple-tray-host-windows-amd64.exe"
+          $asset = "simple-tray-host-windows-amd64.bin"
           $hostDir = Join-Path $env:RUNNER_TEMP "simple-tray-host-windows"
           if (Test-Path $hostDir) { Remove-Item -Recurse -Force $hostDir }
           New-Item -ItemType Directory -Force -Path $hostDir | Out-Null
-          gh release download v0.1.3 --repo BladeFong/SimpleTrayHost --pattern $asset --pattern "SHA256SUMS.txt" --dir $hostDir
+          gh release download v0.1.4 --repo BladeFong/SimpleTrayHost --pattern $asset --pattern "SHA256SUMS.txt" --dir $hostDir
           if ($LASTEXITCODE -ne 0) { throw "下载 SimpleTrayHost 资产失败" }
           $expected = $null
           foreach ($line in Get-Content (Join-Path $hostDir "SHA256SUMS.txt") -ErrorAction Stop) {
@@ -146,15 +146,25 @@ jobs:
           if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item "desktop/target/release/ble-notification-sync-web.exe" (Join-Path $staging "ble-notification-sync-web.exe") -ErrorAction Stop
-          Copy-Item (Join-Path $hostDir $asset) (Join-Path $staging "simple-tray-host.exe") -ErrorAction Stop
+          Copy-Item (Join-Path $hostDir $asset) (Join-Path $staging "simple-tray-host.bin") -ErrorAction Stop
           $zip = "desktop/ble-notification-sync_${version}_windows_x64_web.zip"
           Compress-Archive -Path (Join-Path $staging "*") -DestinationPath $zip -Force -ErrorAction Stop
+          $nsi = (Get-Command makensis -ErrorAction SilentlyContinue)
+          $makensis = if ($nsi) { $nsi.Source } else { $null }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not (Test-Path $makensis)) { throw "未找到 makensis，无法构建 Web 控制台安装包" }
+          $setup = Join-Path (Get-Location) "desktop/ble-notification-sync_${version}_windows_x64_web_setup.exe"
+          & $makensis "/DVERSION=$version" "/DSTAGE_DIR=$staging" "/DOUTFILE=$setup" "desktop/web-console/installer/windows.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "构建 Web 控制台安装包失败" }
           for ($i = 0; $i -lt 20; $i++) {
             gh release view $env:TAG_NAME *> $null
             if ($LASTEXITCODE -eq 0) { break }
             Start-Sleep -Seconds 10
           }
-          gh release upload $env:TAG_NAME "$zip" --clobber
+          gh release upload $env:TAG_NAME "$zip" "$setup" --clobber
           if ($LASTEXITCODE -ne 0) { throw "上传 Web 控制台发布包失败" }
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -192,7 +202,7 @@ jobs:
           fi
           asset="simple-tray-host-linux-amd64"
           host_dir=$(mktemp -d)
-          gh release download v0.1.3 --repo BladeFong/SimpleTrayHost --pattern "$asset" --pattern "SHA256SUMS.txt" --dir "$host_dir"
+          gh release download v0.1.4 --repo BladeFong/SimpleTrayHost --pattern "$asset" --pattern "SHA256SUMS.txt" --dir "$host_dir"
           expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$host_dir/SHA256SUMS.txt")
           actual=$(sha256sum "$host_dir/$asset" | awk '{ print $1 }')
           if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
@@ -240,7 +250,7 @@ jobs:
               ;;
           esac
           host_dir=$(mktemp -d)
-          gh release download v0.1.3 --repo BladeFong/SimpleTrayHost --pattern "$asset" --pattern "SHA256SUMS.txt" --dir "$host_dir"
+          gh release download v0.1.4 --repo BladeFong/SimpleTrayHost --pattern "$asset" --pattern "SHA256SUMS.txt" --dir "$host_dir"
           expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$host_dir/SHA256SUMS.txt")
           actual=$(shasum -a 256 "$host_dir/$asset" | awk '{ print $1 }')
           if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then

@@ -23,6 +23,7 @@ fn notification(title: &str, body: &str) -> TrayNotification {
         title: title.to_string(),
         body: body.to_string(),
         icon: None,
+        expire_after: None,
     }
 }
 
@@ -31,6 +32,7 @@ fn large_notification(body_len: usize, tag: &str) -> TrayNotification {
         title: format!("大消息-{}", tag),
         body: "a".repeat(body_len),
         icon: None,
+        expire_after: None,
     }
 }
 
@@ -54,6 +56,7 @@ fn notification_at_line_limit(id: &str) -> TrayNotification {
         title: "a".to_string(),
         body,
         icon: None,
+        expire_after: None,
     }
 }
 
@@ -124,6 +127,7 @@ async fn start_fails_with_spawn_error_when_host_executable_missing() {
     let launch = TrayHostLaunch {
         host_path: missing.clone(),
         config_path: dir.config_path(),
+        aumid: None,
     };
     let started = Instant::now();
     let error = start_error(launch, fast_timing()).await;
@@ -389,6 +393,7 @@ async fn unavailable_host_fails_notifications_immediately_and_never_replays_them
                 title: "在途".to_string(),
                 body: "不应积压".to_string(),
                 icon: None,
+                expire_after: None,
             })
             .await
     });
@@ -674,6 +679,7 @@ async fn local_validation_rejects_blank_text_and_non_checkable_items() {
                 title: title.to_string(),
                 body: body.to_string(),
                 icon: None,
+                expire_after: None,
             })
             .await;
         match result {
@@ -995,5 +1001,43 @@ async fn stale_ack_from_previous_host_does_not_complete_new_connection_request()
         .expect("请求任务异常");
     assert!(result.is_ok(), "{:?}", result);
     assert!(host.is_ready());
+    host.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn launch_passes_aumid_option_to_host() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TestDir::new("host-aumid-args");
+    let script = dir.path().join("host.sh");
+    let args_file = dir.path().join("args.txt");
+    let script_body = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\necho '{{\"type\":\"ready\",\"pid\":1,\"protocol\":3}}'\ncat >/dev/null\n",
+        args_file.display()
+    );
+    std::fs::write(&script, script_body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let host = ble_notification_sync_web::tray_host::TrayHost::start_with_timing(
+        TrayHostLaunch {
+            host_path: script,
+            config_path: dir.config_path(),
+            aumid: Some("com.ble-notification-sync-st.desktop".to_string()),
+        },
+        fast_timing(),
+    )
+    .await
+    .expect("脚本宿主应就绪");
+
+    let args = std::fs::read_to_string(&args_file).expect("脚本应写出启动参数");
+    let args: Vec<&str> = args.lines().collect();
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--aumid", "com.ble-notification-sync-st.desktop"]),
+        "启动参数应包含 --aumid 及其值，实际: {:?}",
+        args
+    );
+    assert!(args.contains(&"--config"), "启动参数应包含 --config，实际: {:?}", args);
     host.shutdown().await;
 }

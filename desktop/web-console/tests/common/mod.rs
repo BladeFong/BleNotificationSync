@@ -61,6 +61,7 @@ impl TestDir {
         TrayHostLaunch {
             host_path: fake_host_path(),
             config_path: self.config_path(),
+            aumid: None,
         }
     }
 

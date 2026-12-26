@@ -6,6 +6,8 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write as _};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -32,12 +34,16 @@ pub const URL_FILE_NAME: &str = "web-console.url";
 pub const TRAY_RESOURCE_DIR_NAME: &str = "tray";
 /// 覆盖伴生宿主可执行文件路径的环境变量，便于开发与测试
 pub const TRAY_HOST_ENV: &str = "BLE_NOTIFICATION_SYNC_TRAY_HOST";
-/// 伴生宿主可执行文件名：发布时与本程序同目录
+/// 伴生宿主可执行文件名：发布时与本程序同目录。
+/// Windows 保持 `.bin` 后缀（宿主发布物即名 `.bin`）：仍是 PE 可执行文件，本程序按完整路径以子进程启动，
+/// 避免绿色包里的用户直接双击运行
 #[cfg(windows)]
-pub const TRAY_HOST_FILE_NAME: &str = "simple-tray-host.exe";
+pub const TRAY_HOST_FILE_NAME: &str = "simple-tray-host.bin";
 /// 伴生宿主可执行文件名：发布时与本程序同目录
 #[cfg(not(windows))]
 pub const TRAY_HOST_FILE_NAME: &str = "simple-tray-host";
+/// 集成方 Windows 安装包注册的 AppUserModelID：注册表里存在它时宿主启用 WinRT Toast
+pub const APP_USER_MODEL_ID: &str = "com.ble-notification-sync-st.desktop";
 
 /// 访问令牌的随机字节数：32 字节（256 位）转十六进制后为 64 个字符
 const TOKEN_BYTES: usize = 32;
@@ -298,6 +304,38 @@ pub fn tray_host_path() -> io::Result<PathBuf> {
     Ok(tray_host_path_from(&current_exe, override_path.as_deref()))
 }
 
+/// AUMID 已注册时返回传给宿主的 AUMID；未注册（绿色包）返回 None，宿主沿用经典托盘气泡
+pub fn host_aumid(registered: bool) -> Option<String> {
+    registered.then(|| APP_USER_MODEL_ID.to_string())
+}
+
+/// 查询 Windows 上 APP_USER_MODEL_ID 是否已注册（安装包写入的 AppUserModelId 注册表项是否存在）。
+/// 未注册的 AUMID 会被 WinRT 接受但不显示通知，因此未确认注册时不传；其他平台没有该路径，恒为 None
+pub fn query_host_aumid() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let key = format!(
+            r"HKCU\Software\Classes\AppUserModelId\{}",
+            APP_USER_MODEL_ID
+        );
+        let registered = std::process::Command::new("reg")
+            .args(["query", &key])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        host_aumid(registered)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 /// 创建核心之前的初始勾选态：服务尚未启动，静默与自启动取自持久化配置。
 /// 读取自启动状态（Windows 上会拉起 `reg query`）与配置文件的同步 IO 放进阻塞线程
 pub async fn initial_menu_checks() -> TrayMenuChecks {
@@ -439,9 +477,18 @@ async fn run_primary(config_dir: PathBuf, instance: InstanceLock) -> Result<(), 
     .map_err(|error| io_error("生成托盘资源", io::Error::other(error)))?
     .map_err(AppError::TrayConfig)?;
     let host_path = tray_host_path().map_err(|error| io_error("获取托盘宿主路径", error))?;
+    // 查询 AUMID 注册（Windows 上会拉起 reg query）是同步 IO，放进阻塞线程
+    let aumid = match tokio::task::spawn_blocking(query_host_aumid).await {
+        Ok(aumid) => aumid,
+        Err(error) => {
+            eprintln!("查询 AppUserModelID 注册状态的后台任务失败: {}", error);
+            None
+        }
+    };
     let tray = TrayHost::start(TrayHostLaunch {
         host_path,
         config_path,
+        aumid,
     })
     .await
     .map_err(AppError::TrayHost)?;

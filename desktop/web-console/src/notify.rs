@@ -8,6 +8,10 @@ use ble_notification_core::{Notifier, NotifyLog};
 
 use crate::tray_host::{TrayHost, TrayNotification};
 
+/// 通知在 Windows 操作中心的停留时长：与 Tauri 版“Toast 展示 3 分钟后清理操作中心”对齐。
+/// 宿主仅在 WinRT Toast 路径（传入 `--aumid` 且已注册）应用，其他通知路径忽略
+pub const NOTIFY_EXPIRE_AFTER_MS: u32 = 180_000;
+
 /// 经伴生托盘宿主弹出系统通知的 Notifier 实现
 pub struct TrayHostNotifier {
     /// 宿主客户端，与托盘菜单共用同一个宿主进程
@@ -36,6 +40,7 @@ impl Notifier for TrayHostNotifier {
                 title,
                 body,
                 icon: notification_icon(package.as_deref()),
+                expire_after: Some(NOTIFY_EXPIRE_AFTER_MS),
             };
             match tray.notify(notification).await {
                 Ok(()) => log.log(sent),

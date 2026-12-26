@@ -20,6 +20,7 @@ fn notification(title: &str, body: &str) -> TrayNotification {
         title: title.to_string(),
         body: body.to_string(),
         icon: None,
+        expire_after: None,
     }
 }
 
@@ -110,6 +111,7 @@ async fn message_size_limit_accepts_65536_and_rejects_65537() {
         title: "a".to_string(),
         body: at_limit.clone(),
         icon: None,
+        expire_after: None,
     })
     .await
     .expect("恰好 65536 字节的消息应被接受");
@@ -127,6 +129,7 @@ async fn message_size_limit_accepts_65536_and_rejects_65537() {
             title: "a".to_string(),
             body: over_limit,
             icon: None,
+            expire_after: None,
         })
         .await;
     let error = match result {
@@ -338,4 +341,23 @@ async fn stderr_lines_are_forwarded_one_host_log_per_line() {
         other => panic!("期望 stderr 第二行，实际 {:?}", other),
     }
     host.shutdown().await;
+}
+
+#[tokio::test]
+async fn notify_expire_after_serializes_as_camel_case_field() {
+    let dir = TestDir::new("protocol-expire-after");
+    let host = start_fake(&dir, fast_timing()).await;
+
+    let mut with_expire = notification("T", "B");
+    with_expire.expire_after = Some(180_000);
+    host.notify(with_expire)
+        .await
+        .expect("带 expireAfter 的通知应成功");
+    host.shutdown().await;
+    wait_for_stopped(&dir, 1, EVENT_TIMEOUT).await;
+
+    assert_eq!(
+        dir.received_lines(1)[0],
+        r#"{"type":"notify","id":"notify-1","title":"T","body":"B","expireAfter":180000}"#
+    );
 }

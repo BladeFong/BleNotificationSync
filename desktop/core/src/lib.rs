@@ -1,12 +1,16 @@
 pub mod ble;
 pub mod config;
 pub mod crash_log;
-pub mod crypto;
-pub mod events;
 pub mod locale;
-pub mod notify;
-pub mod protocol;
 pub mod storage;
+
+mod crypto;
+mod events;
+mod notify;
+mod protocol;
+
+#[cfg(test)]
+mod message_dispatch_tests;
 
 use std::sync::Arc;
 use tokio::runtime::Handle;

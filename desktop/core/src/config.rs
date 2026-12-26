@@ -19,7 +19,7 @@ pub fn config_dir() -> Result<PathBuf, String> {
     }
 }
 
-pub fn icons_dir() -> Result<PathBuf, String> {
+pub(crate) fn icons_dir() -> Result<PathBuf, String> {
     let dir = config_dir()?.join("icons");
     if !dir.exists() {
         fs::create_dir_all(&dir).map_err(|e| format!("无法创建图标目录: {}", e))?;
@@ -27,7 +27,7 @@ pub fn icons_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub fn save_app_icon(package_name: &str, data: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn save_app_icon(package_name: &str, data: &[u8]) -> Result<PathBuf, String> {
     let dir = icons_dir()?;
     // sanitize package_name for file path safety
     let safe_pkg = package_name.replace(|c: char| !c.is_alphanumeric() && c != '.' && c != '_', "_");
@@ -52,26 +52,31 @@ fn config_path() -> Result<PathBuf, String> {
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
-pub struct AppConfig {
+pub(crate) struct AppConfig {
     #[serde(default)]
-    pub silent_mode: bool,
+    pub(crate) silent_mode: bool,
     #[serde(default)]
-    pub devices: Vec<DeviceEntry>,
+    pub(crate) devices: Vec<DeviceEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeviceEntry {
+pub(crate) struct DeviceEntry {
     #[serde(alias = "mac")]
-    pub device_id: String,
+    pub(crate) device_id: String,
     #[serde(default)]
-    pub device_name: String,
-    pub app_name: String,
-    pub package_name: String,
-    pub paired_at: String,
+    pub(crate) device_name: String,
+    pub(crate) app_name: String,
+    pub(crate) package_name: String,
+    pub(crate) paired_at: String,
+}
+
+/// 读取持久化的静默启动开关，供外壳在创建核心之前生成托盘初始资源
+pub fn load_silent_mode() -> bool {
+    load_config().silent_mode
 }
 
 /// 加载配置，文件不存在时返回默认值
-pub fn load_config() -> AppConfig {
+pub(crate) fn load_config() -> AppConfig {
     let path = match config_path() {
         Ok(p) => p,
         Err(_) => return AppConfig::default(),
@@ -83,14 +88,14 @@ pub fn load_config() -> AppConfig {
 }
 
 /// 保存静默模式开关到配置（不覆盖设备列表）
-pub fn save_silent_mode(enabled: bool) -> Result<(), String> {
+pub(crate) fn save_silent_mode(enabled: bool) -> Result<(), String> {
     let mut config = load_config();
     config.silent_mode = enabled;
     save_config(&config)
 }
 
 /// 保存配置到 JSON 文件
-pub fn save_config(config: &AppConfig) -> Result<(), String> {
+pub(crate) fn save_config(config: &AppConfig) -> Result<(), String> {
     let dir = config_dir()?;
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建配置目录: {}", e))?;
     let path = config_path()?;
@@ -101,7 +106,7 @@ pub fn save_config(config: &AppConfig) -> Result<(), String> {
 
 /// 存储 baseKey 到系统安全存储
 /// Windows: Credential Manager, macOS: Keychain, Linux: Secret Service
-pub fn store_base_key(device_id: &str, package: &str, key: &[u8; 32]) -> Result<(), String> {
+pub(crate) fn store_base_key(device_id: &str, package: &str, key: &[u8; 32]) -> Result<(), String> {
     let key_hex = hex::encode(key);
     let service = "ble-notification-sync";
     let username = format!("{}:{}", device_id, package);
@@ -116,7 +121,7 @@ pub fn store_base_key(device_id: &str, package: &str, key: &[u8; 32]) -> Result<
 }
 
 /// 从系统安全存储读取 baseKey
-pub fn get_base_key(device_id: &str, package: &str) -> Result<[u8; 32], String> {
+pub(crate) fn get_base_key(device_id: &str, package: &str) -> Result<[u8; 32], String> {
     let service = "ble-notification-sync";
     let username = format!("{}:{}", device_id, package);
     
@@ -147,7 +152,7 @@ pub fn get_base_key(device_id: &str, package: &str) -> Result<[u8; 32], String> 
 }
 
 /// 从系统安全存储删除 baseKey
-pub fn delete_base_key(device_id: &str, package: &str) -> Result<(), String> {
+pub(crate) fn delete_base_key(device_id: &str, package: &str) -> Result<(), String> {
     let service = "ble-notification-sync";
     let username = format!("{}:{}", device_id, package);
     

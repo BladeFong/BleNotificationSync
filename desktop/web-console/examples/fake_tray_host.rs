@@ -10,7 +10,8 @@
 //! 控制命令（逐条在启动时先处理已有的行，随后每 5ms 追加处理新行）：
 //! - `no_ready` 不自动发 ready；`ready_after <ms>` 延迟发 ready；`ready` 立即发 ready
 //! - `exit <code>` 立即退出；`exit_after_ready <ms> [code]` 就绪后延时退出
-//! - `no_ack` 关闭全部自动回执；`no_ack_notify` / `no_ack_update`；`ack` 恢复自动回执
+//! - `no_ack` 关闭全部自动回执；`no_ack_notify` / `no_ack_update`；`no_ack_id <id>` 只关闭该 id 的回执；`ack` 恢复自动回执
+//! - 以 `reg` 或浏览器启动器名称（powershell.exe/explorer.exe/xdg-open/...）复制本程序时，作为外部命令垫片运行
 //! - `ack_delay_ms <ms>` 自动回执的延迟
 //! - `freeze_stdin` 不读取 stdin（模拟宿主卡住）
 //! - `close_stdin` 关闭 stdin 读端但进程保持运行（模拟断管，非 Windows）
@@ -20,6 +21,7 @@
 //! - `stderr <一行文本>` 写一行到 stderr
 //! - `late_ack_child <ms> <一行原文>` 拉起一个继承 stdout 的子进程，延时后写出该行（父进程可先退出）
 
+use std::collections::HashSet;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
@@ -34,6 +36,12 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(5);
 
 fn main() {
+    // 以垫片名称（reg / 浏览器启动器）运行时扮演对应外部命令，避免测试触达真实注册表或浏览器
+    if let Some(kind) = shim_kind() {
+        run_shim(kind);
+        return;
+    }
+
     if let Ok(line) = env::var("FAKE_HOST_CHILD_LINE") {
         run_late_child(line);
         return;
@@ -65,6 +73,7 @@ fn main() {
         ack_notify: true,
         ack_update: true,
         ack_delay: Duration::ZERO,
+        no_ack_ids: HashSet::new(),
         pending_acks: Vec::new(),
     };
 
@@ -152,6 +161,91 @@ fn run_late_child(line: String) {
     let mut out = io::stdout();
     let _ = writeln!(out, "{}", line);
     let _ = out.flush();
+}
+
+// ── 外部命令垫片：同一可执行文件按启动名称扮作 reg 与浏览器启动器 ──
+
+#[derive(Clone, Copy)]
+enum ShimKind {
+    Reg,
+    Launcher,
+}
+
+fn shim_kind() -> Option<ShimKind> {
+    let executable = env::current_exe().ok()?;
+    let stem = executable.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    match stem.as_str() {
+        "reg" => Some(ShimKind::Reg),
+        "powershell" | "explorer" | "xdg-open" | "gio" | "gnome-open" | "kde-open" | "wslview"
+        | "winebrowser" => Some(ShimKind::Launcher),
+        _ => None,
+    }
+}
+
+fn run_shim(kind: ShimKind) {
+    match kind {
+        ShimKind::Reg => run_reg_shim(),
+        ShimKind::Launcher => run_launcher_shim(),
+    }
+}
+
+fn shim_args() -> Vec<String> {
+    env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn append_shim_log(env_name: &str, line: &str) {
+    let Some(path) = env::var_os(env_name) else {
+        return;
+    };
+    if path.is_empty() {
+        return;
+    }
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{}", line);
+        let _ = file.flush();
+    }
+}
+
+/// 浏览器启动器垫片：只记录调用参数与 `open` crate 传入的目标地址，不打开任何页面
+fn run_launcher_shim() {
+    let name = env::current_exe()
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let args = shim_args();
+    let target = env::var("OPEN_RS_TARGET").unwrap_or_default();
+    append_shim_log(
+        "FAKE_OPEN_LOG",
+        &format!("{}\t{}\t{}", name, args.join("\t"), target),
+    );
+    std::process::exit(0);
+}
+
+/// 注册表命令垫片：按环境变量决定查询结果与写入成败，并记录每次调用
+fn run_reg_shim() {
+    let args = shim_args();
+    append_shim_log("FAKE_REG_LOG", &args.join(" "));
+    match args.first().map(String::as_str) {
+        Some("query") => {
+            if env::var("FAKE_REG_QUERY").as_deref() == Ok("present") {
+                let line = "    BLE Notification Sync    REG_SZ    C:\\Program Files\\BleNotificationSync\\app.exe\n";
+                let _ = io::stdout().write_all(line.as_bytes());
+                let _ = io::stdout().flush();
+                std::process::exit(0);
+            }
+            std::process::exit(1);
+        }
+        Some("add") | Some("delete") => {
+            if env::var("FAKE_REG_WRITE_FAIL").as_deref() == Ok("1") {
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        _ => std::process::exit(0),
+    }
 }
 
 // ── 控制文件增量读取 ──
@@ -250,6 +344,7 @@ struct Host {
     ack_notify: bool,
     ack_update: bool,
     ack_delay: Duration,
+    no_ack_ids: HashSet<String>,
     pending_acks: Vec<(Instant, String)>,
 }
 
@@ -307,12 +402,13 @@ impl Host {
                 } else {
                     self.ack_update
                 };
-                if enabled {
-                    let id = value
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
+                let id = value
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                // 按 id 关闭单条请求的回执：用于构造单项回写失败、其余项仍成功的场景
+                if enabled && !self.no_ack_ids.contains(&id) {
                     let reference = if kind == "notify" { "notify" } else { "update" };
                     let ack = format!(
                         r#"{{"type":"ack","ref":"{}","id":{}}}"#,
@@ -404,6 +500,12 @@ impl Host {
             }
             "no_ack_notify" => self.ack_notify = false,
             "no_ack_update" => self.ack_update = false,
+            "no_ack_id" => {
+                let id = rest.trim();
+                if !id.is_empty() {
+                    self.no_ack_ids.insert(id.to_string());
+                }
+            }
             "ack" => {
                 self.ack_notify = true;
                 self.ack_update = true;

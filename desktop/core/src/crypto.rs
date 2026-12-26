@@ -19,6 +19,8 @@ pub fn derive_key(package_name: &str, random: &[u8; 32]) -> [u8; 32] {
 
 /// Encrypt plaintext with AES-256-GCM
 /// Returns (nonce, ciphertext) where ciphertext includes the auth tag
+/// 仅单元测试使用的加密辅助，桌面端只解密接收到的通知
+#[allow(dead_code)]
 pub fn encrypt(key: &[u8; 32], plaintext: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
     let cipher = Aes256Gcm::new_from_slice(key)
         .map_err(|e| format!("Failed to create cipher: {}", e))?;

@@ -10,7 +10,7 @@ pub struct TrayMenuText {
 }
 
 /// 检测系统语言是否为中文
-pub fn is_chinese_locale() -> bool {
+fn is_chinese_locale() -> bool {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

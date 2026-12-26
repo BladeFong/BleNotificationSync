@@ -18,6 +18,13 @@ serde_json.workspace = true
 axum.workspace = true
 tokio-stream.workspace = true
 
+# 控制台访问令牌
+rand.workspace = true
+hex.workspace = true
+
+# 打开默认浏览器
+open.workspace = true
+
 # 构建期把应用图标与版本信息嵌入 Windows 可执行文件
 [build-dependencies]
 embed-resource = "3"

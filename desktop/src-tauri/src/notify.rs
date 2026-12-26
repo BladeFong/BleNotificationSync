@@ -6,7 +6,7 @@ use tokio::runtime::Handle;
 use std::sync::atomic::Ordering;
 
 use ble_notification_core::config;
-use ble_notification_core::notify::{NotifyLog, Notifier};
+use ble_notification_core::{NotifyLog, Notifier};
 
 /// Tauri 版系统通知实现：安装版走 WinRT Toast，否则复用托盘图标发气球通知，最后回退 PowerShell。
 /// Toast 展现后的操作中心清理用 epoch 防抖，3 分钟内收到新通知则顺延。

@@ -32,6 +32,9 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 # Time
 chrono = "0.4"
 
+# 调起系统默认浏览器
+open = "5"
+
 # Secure credential storage (cross-platform: Windows Credential Manager / macOS Keychain / Linux Secret Service)
 keyring = "4"
 

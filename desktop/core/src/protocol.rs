@@ -6,6 +6,8 @@ pub const FRAME_HEADER_SIZE: usize = 5;
 /// Message types
 pub const MSG_REGISTER: u8 = 0x01;
 pub const MSG_NOTIFY: u8 = 0x02;
+/// 协议保留的消息类型，当前桌面端不发送 ACK
+#[allow(dead_code)]
 pub const MSG_ACK: u8 = 0x03;
 pub const MSG_ICON_DATA: u8 = 0x04;
 pub const MSG_ICON_END: u8 = 0x05;
@@ -47,7 +49,8 @@ pub fn parse_frame(data: &[u8]) -> Option<Frame> {
     })
 }
 
-/// Build a frame for sending
+/// Build a frame for sending（仅单元测试使用的帧构造辅助）
+#[allow(dead_code)]
 pub fn build_frame(msg_type: u8, seq: u8, total_seq: u8, payload: &[u8]) -> Vec<u8> {
     let mut frame = Vec::with_capacity(FRAME_HEADER_SIZE + payload.len());
     frame.push(MAGIC_HIGH);

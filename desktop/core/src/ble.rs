@@ -16,9 +16,9 @@ pub const SERVICE_UUID: &str = "9e1d51a4-9c86-4447-9759-f6222b0f4b36";
 const CHAR_WRITE_UUID: &str = "f4788cde-8025-4c07-b352-87db1b272fdf";
 const CHAR_NOTIFY_UUID: &str = "e7f22370-d86b-4e1a-8289-8d77bfb534ee";
 
-pub struct BleState {
-    pub is_running: StdMutex<bool>,
-    pub shutdown_tx: StdMutex<Option<tokio::sync::oneshot::Sender<()>>>,
+pub(crate) struct BleState {
+    pub(crate) is_running: StdMutex<bool>,
+    pub(crate) shutdown_tx: StdMutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 impl Default for BleState {
@@ -61,14 +61,14 @@ struct FragmentEntry {
     created_at: std::time::Instant,
 }
 
-pub struct FragmentBuffer {
+pub(crate) struct FragmentBuffer {
     buffers: HashMap<(u8, u8), FragmentEntry>,
 }
 
 impl FragmentBuffer {
-    pub fn new() -> Self { Self { buffers: HashMap::new() } }
+    pub(crate) fn new() -> Self { Self { buffers: HashMap::new() } }
 
-    pub fn insert(&mut self, msg_type: u8, total_seq: u8, seq: u8, payload: Vec<u8>) -> Option<Vec<u8>> {
+    pub(crate) fn insert(&mut self, msg_type: u8, total_seq: u8, seq: u8, payload: Vec<u8>) -> Option<Vec<u8>> {
         if total_seq <= 1 { return Some(payload); }
         let key = (msg_type, total_seq);
         let entry = self.buffers.entry(key).or_insert_with(|| FragmentEntry {
@@ -91,7 +91,7 @@ impl FragmentBuffer {
     }
 
     /// 清理超过 max_age 未集齐的分片（防止丢包内存泄漏）
-    pub fn cleanup_stale(&mut self, max_age: std::time::Duration) {
+    pub(crate) fn cleanup_stale(&mut self, max_age: std::time::Duration) {
         let now = std::time::Instant::now();
         self.buffers.retain(|_, entry| now.duration_since(entry.created_at) < max_age);
     }
@@ -99,7 +99,7 @@ impl FragmentBuffer {
 
 // ── 消息处理 ──
 
-pub async fn handle_full_message(core: &CoreHandle, msg_type: u8, payload: &[u8]) {
+pub(crate) async fn handle_full_message(core: &CoreHandle, msg_type: u8, payload: &[u8]) {
     core.log(format!("收到消息: 类型={:02X}, 长度={}", msg_type, payload.len()));
     match msg_type {
         protocol::MSG_REGISTER => handle_register(core, payload).await,

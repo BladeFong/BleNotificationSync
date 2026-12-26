@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use tokio::runtime::Handle;
 
 use ble_notification_core::config;
-use ble_notification_core::notify::{Notifier, NotifyLog};
+use ble_notification_core::{Notifier, NotifyLog};
 
 use crate::tray_host::{TrayHost, TrayNotification};
 

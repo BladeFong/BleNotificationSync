@@ -283,6 +283,22 @@ impl IsolatedHome {
         &self.root
     }
 
+    /// 与被测 `config` 模块的路径规则独立书写：Windows 用 APPDATA 下的 ble-notification-sync，
+    /// 其余用 HOME/.config/ble-notification-sync
+    pub fn config_dir(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.root.join("ble-notification-sync")
+        } else {
+            self.root
+                .join(".config")
+                .join("ble-notification-sync")
+        }
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        self.config_dir().join("config.json")
+    }
+
     /// 与被测 `config` 模块的路径规则独立书写：Windows 用 APPDATA，其余用 HOME/.config
     pub fn icons_dir(&self) -> PathBuf {
         if cfg!(windows) {
@@ -307,5 +323,214 @@ impl Drop for IsolatedHome {
             None => std::env::remove_var("APPDATA"),
         }
         let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// 复制假宿主可执行文件为给定名称的外部命令垫片（reg、浏览器启动器等）
+pub fn install_shims(shim_dir: &Path, names: &[&str]) {
+    fs::create_dir_all(shim_dir).expect("创建垫片目录失败");
+    let source = fake_host_path();
+    for name in names {
+        let destination = shim_dir.join(name);
+        fs::copy(&source, &destination).expect("复制垫片可执行文件失败");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
+                .expect("设置垫片可执行权限失败");
+        }
+    }
+}
+
+/// 环境变量 `PATH` 前插入垫片目录后的值，原 PATH 保持在后
+pub fn path_with_shim_dir(shim_dir: &Path) -> OsString {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = vec![shim_dir.to_path_buf()];
+    paths.extend(std::env::split_paths(&current));
+    std::env::join_paths(paths).expect("拼接 PATH 失败")
+}
+
+/// 各平台 `open` crate 可能拉起的浏览器启动器名称
+pub fn launcher_shim_names() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["powershell.exe", "explorer.exe", "winebrowser.exe"]
+    } else {
+        &["powershell.exe", "xdg-open", "gio", "gnome-open", "kde-open", "wslview"]
+    }
+}
+
+/// 注册表命令名（Windows 为 reg.exe）
+pub fn reg_shim_name() -> &'static str {
+    if cfg!(windows) {
+        "reg.exe"
+    } else {
+        "reg"
+    }
+}
+
+/// 同包构建出的 Web 控制台可执行文件：集成测试位于 `<profile>/deps/`，二进制位于 `<profile>/`
+pub fn app_binary_path() -> PathBuf {
+    let executable = std::env::current_exe().expect("获取当前测试程序路径失败");
+    let profile_dir = executable
+        .parent()
+        .and_then(Path::parent)
+        .expect("测试程序应位于 target/<profile>/deps 下");
+    let path = profile_dir.join(format!(
+        "ble-notification-sync-web{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    assert!(
+        path.exists(),
+        "Web 控制台可执行文件不存在: {}（cargo test 应同时构建二进制目标）",
+        path.display()
+    );
+    path
+}
+
+static AUTOSTART_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+/// 放在目标可执行文件同目录的 `reg` 垫片：Windows 的 CreateProcess/SearchPath 会先查
+/// 应用加载目录再查系统目录，放在这里才能盖过 System32 的真实 reg.exe
+pub struct RegShimInDir {
+    path: PathBuf,
+}
+
+impl RegShimInDir {
+    fn install(dir: &Path) -> Self {
+        let path = dir.join(reg_shim_name());
+        fs::create_dir_all(dir).expect("创建 reg 垫片目标目录失败");
+        fs::copy(fake_host_path(), &path).expect("复制 reg 垫片失败");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .expect("设置 reg 垫片可执行权限失败");
+        }
+        Self { path }
+    }
+}
+
+impl Drop for RegShimInDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+static SHARED_REG_SHIMS: Mutex<Vec<(PathBuf, std::sync::Weak<RegShimInDir>)>> =
+    Mutex::new(Vec::new());
+
+/// 在同一目录共享同一个 `reg` 垫片：并发用例各自持有 Arc，最后一个释放时删除垫片
+pub fn acquire_reg_shim_in_dir(dir: &Path) -> std::sync::Arc<RegShimInDir> {
+    let mut shims = SHARED_REG_SHIMS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((_, weak)) = shims.iter().find(|(existing, _)| existing == dir) {
+        if let Some(shim) = weak.upgrade() {
+            return shim;
+        }
+    }
+    let shim = std::sync::Arc::new(RegShimInDir::install(dir));
+    shims.retain(|(_, weak)| weak.upgrade().is_some());
+    shims.push((dir.to_path_buf(), std::sync::Arc::downgrade(&shim)));
+    shim
+}
+
+/// 控制开机自启动相关的进程环境：Windows 上把假 `reg.exe` 放到当前测试可执行文件同目录，
+/// 并按环境变量设置查询/写入结果，确保测试既不读取也不改动真实注册表；
+/// 非 Windows 只持有环境锁，让相关用例串行执行
+pub struct AutostartGuard {
+    _lock: MutexGuard<'static, ()>,
+    #[cfg(windows)]
+    _reg_shim: std::sync::Arc<RegShimInDir>,
+    #[cfg(windows)]
+    reg_state_dir: TestDir,
+    #[cfg(windows)]
+    reg_log: PathBuf,
+    #[cfg(windows)]
+    previous_reg_vars: Vec<(&'static str, Option<OsString>)>,
+}
+
+impl AutostartGuard {
+    pub fn acquire(tag: &str) -> Self {
+        let lock = AUTOSTART_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        #[cfg(windows)]
+        {
+            let test_exe = std::env::current_exe().expect("获取当前测试程序路径失败");
+            let test_dir = test_exe
+                .parent()
+                .expect("测试程序应有父目录")
+                .to_path_buf();
+            let _reg_shim = acquire_reg_shim_in_dir(&test_dir);
+            let reg_state_dir = TestDir::new(&format!("{}-reg-state", tag));
+            let reg_log = reg_state_dir.path().join("reg.calls.log");
+            let mut previous_reg_vars = Vec::new();
+            for name in ["FAKE_REG_QUERY", "FAKE_REG_WRITE_FAIL", "FAKE_REG_LOG"] {
+                previous_reg_vars.push((name, std::env::var_os(name)));
+            }
+            std::env::set_var("FAKE_REG_QUERY", "absent");
+            std::env::set_var("FAKE_REG_WRITE_FAIL", "0");
+            std::env::set_var("FAKE_REG_LOG", &reg_log);
+            Self {
+                _lock: lock,
+                _reg_shim,
+                reg_state_dir,
+                reg_log,
+                previous_reg_vars,
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = tag;
+            Self { _lock: lock }
+        }
+    }
+
+    /// 设置假 `reg query` 是否报告已存在自启动项
+    pub fn set_query_present(&self, present: bool) {
+        #[cfg(windows)]
+        std::env::set_var("FAKE_REG_QUERY", if present { "present" } else { "absent" });
+        #[cfg(not(windows))]
+        let _ = present;
+    }
+
+    /// 设置假 `reg add/delete` 是否失败
+    pub fn set_write_fail(&self, fail: bool) {
+        #[cfg(windows)]
+        std::env::set_var("FAKE_REG_WRITE_FAIL", if fail { "1" } else { "0" });
+        #[cfg(not(windows))]
+        let _ = fail;
+    }
+
+    /// 假 `reg` 命令收到的调用记录（每行一条参数串）
+    pub fn reg_calls(&self) -> Vec<String> {
+        #[cfg(windows)]
+        {
+            fs::read_to_string(&self.reg_log)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+        #[cfg(not(windows))]
+        {
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for AutostartGuard {
+    fn drop(&mut self) {
+        for (name, value) in &self.previous_reg_vars {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        // _reg_shim 与 reg_state_dir 由字段析构清理
+        let _ = &self._reg_shim;
+        let _ = &self.reg_state_dir;
     }
 }

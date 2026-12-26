@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-blue)
 ![Android API](https://img.shields.io/badge/Android-API%2023%2B-blue)
-![Desktop](https://img.shields.io/badge/desktop-Tauri%202%20%2F%20Rust-blue)
+![Desktop](https://img.shields.io/badge/desktop-Tauri%202%20%2F%20Web%20Console%20%2F%20Rust-blue)
 ![BLE](https://img.shields.io/badge/BLE-GATT-blue)
 ![Encryption](https://img.shields.io/badge/encryption-AES--256--GCM-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
@@ -31,7 +31,7 @@
 
 ```text
 Android 客户端 (GATT Client)               桌面客户端 (GATT Server)
-[ App / SDK ]                             [ Tauri v2 / Rust Backend ]
+[ App / SDK ]                             [ Rust 共享核心 · Tauri 窗口版 / Web 控制台版 ]
      │                                                │
      ├── 1. 扫码解析 MAC / Service UUID ────────────────┤
      ├── 2. 发起 GATT 连接 (TRANSPORT_LE) ────────────┤
@@ -46,7 +46,7 @@ Android 客户端 (GATT Client)               桌面客户端 (GATT Server)
 | :--- | :--- | :--- | :--- |
 | **Android SDK** | Kotlin, C (LibTomCrypt JNI), API 23+ | GATT Client | 已完成 |
 | **Android Demo** | Kotlin, Jetpack Compose, Activity Result API | 宿主示范 App | 已完成 |
-| **桌面端** | Rust, Tauri 2, HTML/JS | GATT Server (WinRT / BlueZ / CoreBluetooth) | 已完成 |
+| **桌面端** | Rust（共享 core）、Tauri 2 窗口版 / Web 控制台版（simple-tray-host）、HTML/JS | GATT Server (WinRT / BlueZ / CoreBluetooth) | 已完成 |
 
 ---
 
@@ -91,13 +91,26 @@ Android 客户端 (GATT Client)               桌面客户端 (GATT Server)
 
 ### 1. 编译并运行桌面端
 
-要求：Node.js 18+，Rust 1.75+，对应平台的 C/C++ 编译环境。
+桌面端有两版，共用 `desktop/core` 的接收端业务：
+
+- **Tauri 窗口版**（`desktop/src-tauri`）：系统托盘与窗口由 Tauri 承载，系统通知走 WinRT Toast / 托盘气球 / PowerShell 三级回退。
+- **Web 控制台版**（`desktop/web-console`）：无 Tauri 的后台进程，控制台页面由内嵌 HTTP 服务提供（仅监听 127.0.0.1，随机端口与令牌，经托盘菜单或左键单击托盘打开），托盘与系统通知由伴生进程 `simple-tray-host` 承载。
+
+要求：Rust 1.89+，对应平台的 C/C++ 编译环境；Tauri 窗口版还需要 Node.js 18+。
 
 ```bash
+# Tauri 窗口版
 cd desktop
 npm install
 npx tauri dev
+
+# Web 控制台版：构建二进制，并把 simple-tray-host（Windows 为 simple-tray-host.exe）放到可执行文件同目录
+cd desktop
+cargo build --release -p ble-notification-sync-web
+./target/release/ble-notification-sync-web
 ```
+
+Web 控制台版的 `simple-tray-host` 取自 SimpleTrayHost v0.1.3 Release，也可用环境变量 `BLE_NOTIFICATION_SYNC_TRAY_HOST` 指定路径。两版共用配置目录、系统凭据库与自启动注册表项，不要同时运行。
 
 ### 2. 集成 Android SDK
 
@@ -181,6 +194,10 @@ sdk.sendNotification(
 2. **Android 权限与 GPS 开关**：
    - Android 12+ (API 31+) 需要 `BLUETOOTH_SCAN` 和 `BLUETOOTH_CONNECT` 动态权限。
    - 在部分 OEM 系统（如小米、华为、OPPO）上，系统级 GPS 位置总开关关闭会导致 BLE 扫描静默返回 0 结果，调用前需确保位置服务处于开启状态。
+3. **Web 控制台版注意事项**：
+   - 通知经 `simple-tray-host` 以系统气泡呈现，不进入 Windows 操作中心；“通知已发送”表示宿主已受理，呈现失败会写进控制台日志。
+   - Linux 需要 StatusNotifierItem 宿主（KDE，或带 AppIndicator 扩展的 GNOME）才能显示托盘。
+   - 托盘图标源图为 64×64，高 DPI 下清晰度受源图限制（两版相同）。
 
 ---
 

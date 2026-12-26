@@ -1,5 +1,17 @@
 # Progress Log
 
+## 2026-12-26 — 桌面双版本：共享 core、Web 控制台版与 simple-tray-host 接入
+
+- **workspace 与共享核心**：`desktop` 改为 Cargo workspace（`core` / `src-tauri` / `web-console`）。新增 `ble-notification-core` 承载 BLE GATT 服务、分片重组、协议、加解密、绑定存储、配置、系统凭据库访问、托盘菜单文案与 panic 钩子，不依赖 UI 框架；异步任务经注入的 `tokio::runtime::Handle` 启动，事件经 `EventBus` 广播（日志 / BLE 状态 / 设备注册），通知经 `Notifier` trait 与 `NotifyLog` 派发。Tauri 版瘦身为壳（命令薄包装、事件转发、`TauriNotifier`），命令名、事件名、日志文案与通知三级回退不变；菜单 id 收敛为常量；事件积压（`Lagged`）时按核心当前状态补同步。core 导出面随后按两版实际使用收窄。
+- **行为修正**：`add_paired_device` 在密钥长度不是 32 字节时返回 `Err("密钥长度错误: <len>")`，不再 panic；Tauri 版自启动注册表写入失败时托盘勾选回退实际状态；非 Windows 平台 panic 也写 `crash.log`。
+- **Web 控制台版（`desktop/web-console`，库与二进制 `ble-notification-sync-web`）**：
+  - 托盘宿主客户端：拉起 `simple-tray-host` 子进程、JSON Lines 收发、等待 ready（15 秒上限，失败原因可区分）、1/2/4/8/16/30 秒退避重拉（稳定运行满 30 秒才算新周期）、通知与勾选回写以 `ack` 为成功、重连后按菜单顺序重放勾选态、写入失败或取消即收回连接重拉、宿主 stderr 逐行进日志；`TrayHostNotifier` 实现 `Notifier`；`build.rs` 在 Windows 目标嵌入图标与版本信息（非 Windows 目标提前返回）。
+  - 内嵌 HTTP 控制台（axum）：仅监听 `127.0.0.1`，令牌与 Host 头双重校验；静态页编译期内嵌并带 `nosniff` / `no-referrer`；`/api` 提供状态、设备信息、设备列表与移除、服务启停；`/api/events` 的 SSE 先回放当前状态与最近 200 行日志再接实时流，按事件序号去重，单连接 `Lagged` 补发状态与设备刷新信号。控制台页面原生 HTML/CSS/JS 无构建，交互与原 Tauri 窗口一致，视觉按 gemini-frontend-design 准则重写；日志 DOM 上限 500 条；手机侧数据一律 `textContent` 渲染；二维码服务 UUID 取自接口。
+  - 二进制入口与启动流程：单实例锁文件加地址文件（Unix 0600，退出删除；第二个实例轮询等待地址文件后打开已有实例的控制台）、随机令牌与 `127.0.0.1:0` 随机端口、托盘资源与宿主首次就绪、主事件循环（`BleStatus` 同步托盘勾选、`Lagged` 补同步、菜单点击分派）、静默模式语义不变、退出清理（停服务、删地址文件、宿主 shutdown）。
+- **发布流程**：新增 Web 控制台版构建与打包步骤，宿主从 SimpleTrayHost v0.1.3 Release 下载并按 SHA256SUMS 校验后改名 `simple-tray-host(.exe)` 打进包内，上传 `ble-notification-sync_<version>_<platform>_<arch>_web` 资产（Windows zip、Linux / macOS tar.gz）；Tauri 版产物路径随 workspace 调整为 `desktop/target`。
+- **验证结果**：`cargo test -p ble-notification-sync-web` 93 项、`cargo test -p ble-notification-core` 37 项、`cargo test -p ble-notification-sync --lib` 4 项在 Linux 全部通过；`x86_64-pc-windows-gnu` 下 web 92 项、core 36 项全部通过，Tauri 壳测试仅编译检查（既有环境限制）；Windows 产物 `.rsrc` 含 `RT_ICON` / `RT_GROUP_ICON` / `RT_VERSION` 与 `0.1.1` 版本信息；`cargo check` 三 crate 两目标通过，新 crate clippy 零告警、rustfmt 通过。工作流经 YAML 解析与 `bash -n` 校验。
+- **待实机验证**：真实 `simple-tray-host`（Windows 托盘注册与通知气泡、MSVC 资源编译路径）、浏览器打开控制台、静默模式启动起 BLE、托盘交互与退出清理、两版通知表现差异。
+
 ## 2026-12-24 — 高分辨率通知图标与 HICON 进程级缓存
 
 - **Android AAR 图标提取**：`PairingManager.extractAppIcon` 不再缩放到 64×64；通过 `Resources.getDrawableForDensity(..., DENSITY_XXXHIGH, theme)` 加载包内最高密度图标（失败回退 `getApplicationIcon`），输出 256×256 PNG。`AdaptiveIconDrawable` 按 108dp 画布→中央 72dp 可见区域 1.5 倍居中裁切渲染；超过 BLE 协议 255 分片 × 200 字节上限时依次降级 192/128。不修改宿主 App 图标资源。

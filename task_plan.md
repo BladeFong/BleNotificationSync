@@ -4,7 +4,7 @@
 创建一个跨平台 BLE 闹钟通知同步开源项目，包含协议规范、Android SDK、跨平台桌面端（Tauri v2）。
 
 ## Current Phase
-Phase 4
+Phase 6
 
 ## Phases
 
@@ -65,6 +65,15 @@ Phase 4
 - [ ] 编写 README 和集成文档
 - **Status:** 进行中（Windows 联调通过，macOS 待测）
 
+### Phase 6: 桌面双版本（共享 core + Web 控制台版）
+- [x] `desktop` 改为 Cargo workspace，业务下沉为 `desktop/core`（`ble-notification-core`）
+- [x] Tauri 窗口版（`desktop/src-tauri`）改为依赖 core，行为不变
+- [x] Web 控制台版 crate `desktop/web-console`：接入 `simple-tray-host`（固定 v0.1.3）、内嵌 HTTP/SSE 控制台、页面重写
+- [x] Web 控制台版二进制入口与启动流程（单实例、令牌与随机端口、静默语义、菜单分派、退出清理）
+- [x] 发布流程新增 Web 控制台版构建与打包（`-web` 资产，三平台宿主按 SHA256SUMS 校验）
+- **Status:** complete
+- 技术决策与已知限制见 `findings.md`「桌面双版本」段，改动记录见 `progress.md` 2026-12-26
+
 ## Key Questions
 1. ~~图标传输是否需要压缩~~ → 二进制直传，不压缩，最大 60KB
 2. Windows/macOS 是否需要支持多手机同时绑定？
@@ -82,6 +91,8 @@ Phase 4
 | SwiftUI MenuBarExtra | 已废弃，macOS 并入 Tauri 方案 |
 | HKDF + AES-GCM | 密钥派生 + 认证加密（已从 CCM 改为 GCM 对齐 Rust aes-gcm crate） |
 | LibTomCrypt 源码集成 | 仅 Android JNI 使用；桌面端使用 Rust 原生加密 crate（aes-gcm, hkdf, sha2） |
+| 桌面双版本共用 core crate | 业务下沉为 `ble-notification-core`，Tauri 窗口版与 Web 控制台版经事件总线、`Notifier` trait 与注入的 tokio 运行时驱动核心 |
+| Web 控制台版用 `simple-tray-host` 承载托盘与通知 | 去掉常驻 WebView2 内存开销；托盘与系统通知交给伴生 Go 进程，固定 v0.1.3 并校验 SHA256 |
 
 ## Errors Encountered
 | Error | Attempt | Resolution |

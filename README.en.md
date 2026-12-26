@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-blue)
 ![Android API](https://img.shields.io/badge/Android-API%2023%2B-blue)
-![Desktop](https://img.shields.io/badge/desktop-Tauri%202%20%2F%20Rust-blue)
+![Desktop](https://img.shields.io/badge/desktop-Tauri%202%20%2F%20Web%20Console%20%2F%20Rust-blue)
 ![BLE](https://img.shields.io/badge/BLE-GATT-blue)
 ![Encryption](https://img.shields.io/badge/encryption-AES--256--GCM-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
@@ -31,7 +31,7 @@ A cross-platform notification sync system based on BLE (Bluetooth Low Energy). I
 
 ```text
 Android Client (GATT Client)               Desktop Client (GATT Server)
-[ App / SDK ]                             [ Tauri v2 / Rust Backend ]
+[ App / SDK ]                             [ Rust shared core · Tauri edition / Web console edition ]
      │                                                │
      ├── 1. Parse MAC / Service UUID from QR ──────────┤
      ├── 2. Initiate GATT connection (TRANSPORT_LE) ──┤
@@ -46,7 +46,7 @@ Android Client (GATT Client)               Desktop Client (GATT Server)
 | :--- | :--- | :--- | :--- |
 | **Android SDK** | Kotlin, C (LibTomCrypt JNI), API 23+ | GATT Client | Done |
 | **Android Demo** | Kotlin, Jetpack Compose, Activity Result API | Host sample app | Done |
-| **Desktop** | Rust, Tauri 2, HTML/JS | GATT Server (WinRT / BlueZ / CoreBluetooth) | Done |
+| **Desktop** | Rust (shared core), Tauri 2 edition / Web console edition (simple-tray-host), HTML/JS | GATT Server (WinRT / BlueZ / CoreBluetooth) | Done |
 
 ---
 
@@ -91,13 +91,26 @@ Physical frame format (max 244 bytes per frame, matching the negotiated MTU):
 
 ### 1. Build and Run the Desktop Client
 
-Requirements: Node.js 18+, Rust 1.75+, and a C/C++ toolchain for your platform.
+There are two desktop editions sharing the receiver logic in `desktop/core`:
+
+- **Tauri edition** (`desktop/src-tauri`): the system tray and window are hosted by Tauri; notifications use WinRT Toast / tray balloon / PowerShell fallback.
+- **Web console edition** (`desktop/web-console`): a Tauri-free background process whose console is served by an embedded HTTP server (loopback only, random port and token, opened from the tray menu or by left-clicking the tray icon); the tray and notifications are hosted by the companion process `simple-tray-host`.
+
+Requirements: Rust 1.89+, a C/C++ toolchain for your platform; the Tauri edition also needs Node.js 18+.
 
 ```bash
+# Tauri edition
 cd desktop
 npm install
 npx tauri dev
+
+# Web console edition: build the binary and place simple-tray-host (simple-tray-host.exe on Windows) next to it
+cd desktop
+cargo build --release -p ble-notification-sync-web
+./target/release/ble-notification-sync-web
 ```
+
+`simple-tray-host` comes from the SimpleTrayHost v0.1.3 release, or can be pointed to via the `BLE_NOTIFICATION_SYNC_TRAY_HOST` environment variable. The two editions share the config directory, system credential store and autostart registry entry — do not run them at the same time.
 
 ### 2. Integrate the Android SDK
 
@@ -182,6 +195,10 @@ sdk.sendNotification(
 2. **Android permissions and GPS switch**:
    - Android 12+ (API 31+) requires the `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT` runtime permissions.
    - On some OEM systems (e.g. Xiaomi, Huawei, OPPO), turning off the system-wide GPS location switch causes BLE scanning to silently return zero results. Make sure location services are enabled before scanning.
+3. **Web console edition notes**:
+   - Notifications are shown as system balloons through `simple-tray-host` and are not kept in the Windows Action Center; "notification sent" means the host accepted it, and presentation failures are written to the console log.
+   - Linux needs a StatusNotifierItem host (KDE, or GNOME with the AppIndicator extension) to show the tray icon.
+   - The tray icon source is 64×64, so high-DPI sharpness is limited by the source image (same for both editions).
 
 ---
 

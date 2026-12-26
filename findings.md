@@ -81,3 +81,34 @@
 | Windows 凭据管理器保存与读取默默失败 | 1. 之前使用 `cmdkey /add` 参数不规范，导致系统返回 exit code 1 写入失败。更正为冒号与 `/generic` 参数。 2. 原 `Get-StoredCredential` cmdlet 在原生 Win10/11 系统中默认未安装，执行抛出 CommandNotFoundException。重构为通过 PowerShell 的 Add-Type 编译 C# 代码，调用 Windows 原生 `CredReadW` API 进行读取。 |
 | Win10/11 开发环境下现代 Toast 通知被系统拦截 | Windows 10/11 对 WinRT/UWP 现代通知有硬性安全限制：应用必须在开始菜单（Start Menu）中拥有快捷方式并注册了匹配的 `AppUserModelId` (例如 `com.ble-notification-sync.desktop`)，否则通知会被系统静默丢弃。该问题在通过 MSI / NSIS 安装包安装该应用后会由安装器自动注册并完美显示；在开发调试阶段（`tauri dev`），开发者可通过手动为编译出的 EXE 在 `AppData\Roaming\Microsoft\Windows\Start Menu\Programs` 创建快捷方式并分配 ID 来临时绕过。 |
 | 系统通知无法正确展示 App 大图标 | 检查发现 Android SDK 绑定时未实际发送 `ICON_DATA` 与 `ICON_END` 帧，且桌面端原生 Toast 未读取对应的图标路径。通过在 Android 端添加 App 图标压缩分片传输、桌面端接收入 AppData 目录并在 Toast 弹窗时指定对应绝对路径解决。 |
+
+## 桌面双版本（2026-12-26）
+
+### Technical Decisions
+
+| Decision | Rationale |
+|----------|-----------|
+| `desktop` 为 Cargo workspace：`core` / `src-tauri` / `web-console` | Tauri 窗口版与 Web 控制台版共用接收端业务（BLE GATT 服务、协议、加解密、绑定存储、配置、系统凭据库），两版外壳只负责装配 |
+| core 无 UI 框架依赖：异步任务用注入的 `tokio::runtime::Handle`，事件走 `EventBus`（tokio broadcast，容量 256），通知走 `Notifier` trait 与 `NotifyLog` | 两版外壳注入各自的运行时、事件出口与通知实现；订阅方落后（`Lagged`）时按核心当前状态补同步 |
+| core 导出面按两版外壳实际使用收窄（`crypto` / `events` / `notify` / `protocol` 私有，`BleState` / `FragmentBuffer` / `handle_full_message` / `StorageState` / `sync_devices_to_config` 等为 `pub(crate)`） | 防止外壳构造内部状态类型；`CoreEvent` / `EventBus` / `Notifier` / `NotifyLog` 由根重导出 |
+| `add_paired_device` 对非 32 字节密钥返回 `Err("密钥长度错误: <len>")` | 原实现直接 `copy_from_slice` 会 panic（release 下 `panic = "abort"` 直接终止进程） |
+| Tauri 版：自启动注册表写入失败时托盘勾选回退为实际状态；非 Windows 平台 panic 时也写 `crash.log` | 失败路径修正与跨平台补齐，正常流程不变 |
+| Web 版单实例：配置目录锁文件 `File::try_lock`（Rust ≥ 1.89）加地址文件（Unix 0600，退出删除） | std 能力即可，无需单实例插件；第二个实例轮询等待地址文件（100ms 间隔、上限 15 秒，覆盖首个实例等待宿主首次就绪的时间）后打开已在运行实例的控制台 |
+| Web 版控制台：仅监听 `127.0.0.1`，随机端口与每次启动随机的 64 位 hex 令牌 | 令牌校验（`Authorization: Bearer` 或 `EventSource` 用的查询参数，常量时间比较）加 Host 头精确匹配（`127.0.0.1:<port>` / `localhost:<port>`）双重校验，空令牌拒绝全部 `/api` |
+| Web 版 SSE：事件名沿用 `log-message` / `ble-status-sync` / `device-registered`，连接先回放当前状态与最近 200 行日志再接实时流，按事件序号去重 | 控制台打开即可看到历史日志；单连接 `Lagged` 时补发当前状态与设备刷新信号 |
+| Web 版页面：原生 HTML/CSS/JS 无构建、编译期内嵌进库；日志 DOM 上限 500 条；手机侧数据一律 `textContent` 渲染；二维码服务 UUID 取自 `/api/device-info` | 与 Tauri 版同源页面风格，交互一致；避免手机可控数据注入页面与 DOM 无限增长 |
+| Web 版托盘宿主 v0.1.3（固定版本）：1/2/4/8/16/30 秒退避重拉，测试可注入时序（`TrayHostTiming` / `start_with_timing`）；退避重置条件为稳定运行满 30 秒再退出才算新故障周期 | 宿主就绪后立刻崩溃时按原字面“就绪即重置”会形成亚秒级紧密重启循环 |
+| Web 版托盘客户端：通知与勾选回写以收到宿主 `ack` 为成功；勾选态按菜单顺序重放（重连后、重放期间并发以调用方为准）；写入失败或取消即收回连接并重拉；首个连接不发 `Ready`；宿主 stderr 逐行转为日志事件 | 连接损坏不再被视为可用；重连后菜单勾选与程序状态一致；宿主失败原因可诊断 |
+| Web 版启动顺序：绑定 `127.0.0.1:0` 与生成令牌/URL → 读持久化状态写托盘资源 → 拉起宿主并等待首次就绪（15 秒上限）→ 创建 notifier 与 core → 按核心状态回写勾选 → 启动 HTTP → 写地址文件 → 静默模式行为 | `TrayHostNotifier` 依赖已启动的宿主，宿主依赖托盘配置，核心依赖 notifier，顺序由依赖决定 |
+| Web 版托盘“启动服务”勾选以核心状态为权威：核心事件循环内处理 `BleStatus`（回写前复读 `core.is_service_running()`），全部 `set_checked` 在主事件循环串行执行 | 静默启动、异步启动失败复位、HTTP 启停路径都能同步，且不存在旧值覆盖 |
+| 发布流程：Web 版 `-web` 资产（Windows zip、Linux/macOS tar.gz），宿主从 SimpleTrayHost v0.1.3 Release 下载并按 SHA256SUMS 校验后改名 `simple-tray-host(.exe)` 打进包内 | 程序按可执行文件同目录查找宿主；资产直接采用上游发布物而非源码构建 |
+
+### 已知限制
+
+- 两版共用配置目录（`%APPDATA%\ble-notification-sync` 或 `~/.config/ble-notification-sync`）、系统凭据库与自启动注册表项，不设计为同时运行。
+- 托盘图标源图两版同为 64×64（仓库内无高分辨率版本），高 DPI 下清晰度受源图限制；`src-tauri/icons` 的 `icon.icns` 与 `Square*.png` 仍为脚手架默认图案（macOS 包图标与 Windows 不一致）。
+- “通知已发送”表示宿主已受理并处理，不保证已呈现；宿主派发失败只写 stderr，经 `HostLog` 事件进入控制台日志。
+- Web 版托盘气泡通知不进入 Windows 操作中心（Tauri 安装版的 WinRT Toast 行为未变）。
+- Tauri 壳在 Windows GNU 目标下运行单元测试需复制测试程序到 Windows 本地目录（缺 `WebView2Loader.dll`，且测试目标无应用清单导致 `TaskDialogIndirect` 入口缺失）；`cargo test -p ble-notification-sync --target x86_64-pc-windows-gnu` 必须带 `--lib`（不带时会链接 cdylib 并报 `export ordinal too large`）。
+- `tray_host` 退避序列用例对进程创建耗时敏感，并行全量运行时偶发失败，单独运行通过。
+- MSVC 资源编译路径未在本机执行（本机无该工具链），由 CI 的 Windows 构建覆盖；Web 版实机端到端（真实宿主、浏览器打开、托盘交互、静默模式起 BLE、退出清理）待用户验证。
